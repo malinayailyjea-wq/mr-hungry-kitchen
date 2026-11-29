@@ -1,0 +1,125 @@
+<div class="app-wrapper">
+  <!-- Full-Screen Animated Brand Loading Overlay -->
+  <div class="loading-overlay" *ngIf="loading">
+    <div class="loader-content">
+      <div class="animated-logo-box">
+        <img src="../../../assets/2.png" alt="Mr. Hungry Kitchen Logo" class="bouncing-logo" />
+      </div>
+      <h3>MR HUNGRY <span class="orange-text">KITCHEN</span></h3>
+      <p class="loading-phrase">{{ currentLoadingMessage }}</p>
+      <div class="loading-dots">
+        <span></span><span></span><span></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="passes-page">
+    <header class="passes-header">
+      <div class="header-inner">
+        <div>
+          <h2>Order <span class="orange-text">History</span></h2>
+          <p>View your queue numbers, order statuses, and QR codes for counter pickup.</p>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn-refresh" (click)="loadPasses()"> Refresh</button>
+          <a routerLink="/menu" class="btn-menu"> Back to Menu</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="passes-container">
+      <div *ngIf="!loading && passes.length === 0" class="empty-state">
+        <h3>No QR Passes Yet</h3>
+        <p>Place a pre-order from the menu to generate your QR pass and queue number.</p>
+        <a routerLink="/menu" class="btn-menu">Browse Menu</a>
+      </div>
+
+      <div class="passes-grid" *ngIf="!loading && passes.length > 0">
+        <div
+          class="pass-card"
+          *ngFor="let pass of passes"
+          (click)="openPassModal(pass)">
+          <div class="pass-top">
+            <div>
+              <small class="label">QUEUE #</small>
+              <strong class="queue-num">{{ pass.queueNumber }}</strong>
+            </div>
+            <span
+              class="status-pill"
+              [class.paid]="pass.paymentStatus === 'PAID'"
+              [class.unpaid]="pass.paymentStatus !== 'PAID'">
+              {{ pass.orderStatus }}
+            </span>
+          </div>
+
+          <div class="pass-code">{{ pass.passCode }}</div>
+
+          <div class="pass-meta">
+            <span>{{ pass.paymentMethod | uppercase }} • {{ pass.paymentStatus }}</span>
+            <strong class="pass-total">₱{{ pass.total }}</strong>
+          </div>
+
+          <div class="pass-footer">
+            <small class="pass-date">{{ pass.createdAt }}</small>
+            <span class="tap-hint">Tap to show QR →</span>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Pass Details & QR Code Modal -->
+    <div class="modal-backdrop" *ngIf="selectedPass" (click)="closePassModal()">
+      <div class="pass-modal" (click)="$event.stopPropagation()">
+        <button type="button" class="close-btn" (click)="closePassModal()" aria-label="Close pass modal">✕</button>
+
+        <div class="modal-head">
+          <span class="badge">QR PRE-ORDER PASS</span>
+          <h3>{{ selectedPass.passCode }}</h3>
+          <p class="queue-sub">Queue <strong>{{ selectedPass.queueNumber }}</strong> • {{ selectedPass.customerName }}</p>
+        </div>
+
+        <div
+          class="workflow-banner"
+          [class.paid]="selectedPass.paymentStatus === 'PAID'"
+          [class.unpaid]="selectedPass.paymentStatus !== 'PAID'">
+          <strong>{{ selectedPass.orderStatus }}</strong>
+          <small *ngIf="selectedPass.paymentStatus === 'PAID'">
+            Paid via {{ selectedPass.paymentMethod | uppercase }} • Ready in ~{{ selectedPass.estimatedPickupMinutes }} mins.
+          </small>
+          <small *ngIf="selectedPass.paymentStatus !== 'PAID'">
+            Present this pass at the counter to pay ₱{{ selectedPass.total }} and start cooking.
+          </small>
+        </div>
+
+        <div class="qr-box">
+          <img [src]="selectedPass.qrDataUrl" alt="Order QR Code" class="qr-preview" />
+          <small>{{ selectedPass.createdAt }}</small>
+        </div>
+
+        <div class="items-box" *ngIf="selectedPass.items.length > 0">
+          <div class="item-row" *ngFor="let line of selectedPass.items">
+            <span>{{ line.name }} <strong>(x{{ line.quantity }})</strong></span>
+            <strong>₱{{ line.subtotal }}</strong>
+          </div>
+          <div class="item-row discount" *ngIf="selectedPass.discountAmount > 0">
+            <span>Loyalty Reward</span>
+            <strong>-₱{{ selectedPass.discountAmount }}</strong>
+          </div>
+          <div class="item-row total-row">
+            <span>Total ({{ selectedPass.paymentStatus }}):</span>
+            <strong>₱{{ selectedPass.total }}</strong>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" (click)="copyPassNumber(selectedPass)">
+            {{ copiedPassCode ? '✓ Copied!' : ' Copy #' }}
+          </button>
+          <button type="button" class="btn-save" (click)="saveQrPassToDevice(selectedPass)">
+             Save QR PNG
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

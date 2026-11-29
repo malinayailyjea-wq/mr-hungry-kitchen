@@ -1,0 +1,825 @@
+<!-- Loading Overlay -->
+<div class="loading-overlay" *ngIf="isLoading">
+  <div class="loader-content">
+    <div class="animated-logo-box">
+      <img src="../../../assets/2.png" alt="Mr. Hungry Kitchen Logo" class="bouncing-logo" onerror="this.src='data:image/svg+xml;charset=utf-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22100%22 height=%22100%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%231e293b%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M18 8h1a4 4 0 0 1 0 8h-1%22/%3E%3Cpath d=%22M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z%22/%3E%3Cline x1=%226%22 y1=%221%22 x2=%226%22 y2=%224%22/%3E%3Cline x1=%2210%22 y1=%221%22 x2=%2210%22 y2=%224%22/%3E%3Cline x1=%2214%22 y1=%221%22 x2=%2214%22 y2=%224%22/%3E%3C/svg%22'">
+    </div>
+    <span class="admin-badge-text">STAFF TERMINAL</span>
+    <h3 class="loader-title">MR. HUNGRY <span class="highlight-text">KITCHEN</span></h3>
+    <p class="loader-status-text">{{ currentLoadingMessage }}</p>
+    <div class="loader-dots">
+      <span class="dot"></span>
+      <span class="dot"></span>
+      <span class="dot"></span>
+    </div>
+  </div>
+</div>
+
+<div class="staff-container">
+  <!-- Staff Top Header Bar -->
+  <header class="staff-header no-print">
+    <div class="brand">
+      <h2>Mr. Hungry Kitchen — Staff</h2>
+      <p>Terminal Mode | Station #1</p>
+    </div>
+    <div class="staff-actions">
+      <button *ngIf="isAdminUser" type="button" routerLink="/admin-dashboard" class="btn-admin-return">
+        Back to Admin Dashboard
+      </button>
+      <button type="button" (click)="openOwnKiosk()" class="btn-outline">
+        Staff Kiosk
+      </button>
+      <button type="button" (click)="loadOrders(); loadInventory()" class="btn-outline">
+        Refresh Sync
+      </button>
+      <button type="button" (click)="logout()" class="btn-navy-solid">Log Out</button>
+    </div>
+  </header>
+
+  <!-- Navigation Tabs for Staff Duties -->
+  <div class="tab-bar no-print">
+    <button type="button" [class.active]="activeTab === 'scanner'" (click)="onSelectTab('scanner')">QR Scanner &amp; Payment</button>
+    <button type="button" [class.active]="activeTab === 'kiosk'" (click)="onSelectTab('kiosk')">Counter Kiosk</button>
+    <button type="button" [class.active]="activeTab === 'orders'" (click)="onSelectTab('orders')">Active Orders Summary</button>
+    <button type="button" [class.active]="activeTab === 'stocks'" (click)="onSelectTab('stocks')">Stocks</button>
+  </div>
+
+  <!-- Tab 1: QR Scanner & Payment Processing -->
+  <div class="tab-content no-print" *ngIf="activeTab === 'scanner'">
+    <div class="scanner-grid">
+      <div class="card scan-input-card">
+        <h3>Scan or Enter Customer QR Pass</h3>
+        <p>Scan the customer's QR pass with your camera, upload a saved QR image, or enter their Pass Code (e.g. MHK-20261126-5069) or Queue #.</p>
+
+        <div *ngIf="cameras.length > 1" class="camera-select-wrap">
+          <label class="field-label">Select Camera:</label>
+          <select
+            [(ngModel)]="selectedCameraId"
+            (change)="onCameraSelectionChange()"
+            class="field-select">
+            <option *ngFor="let cam of cameras" [value]="cam.id">
+              {{ cam.label || ('Camera ' + cam.id) }}
+            </option>
+          </select>
+        </div>
+
+        <div class="camera-controls">
+          <button type="button" class="btn-primary touch-btn" (click)="toggleCamera()">
+            {{ cameraScanning ? 'Stop Camera' : 'Start Live Camera' }}
+          </button>
+
+          <label class="btn-secondary touch-btn file-upload-btn">
+            Scan QR Image
+            <input type="file" accept="image/*" (change)="onQrImageSelected($event)" style="display: none;" />
+          </label>
+        </div>
+
+        <div class="qr-reader-box" [style.display]="cameraScanning ? 'block' : 'none'">
+          <div id="qr-reader"></div>
+        </div>
+
+        <p *ngIf="cameraError" class="error-msg">{{ cameraError }}</p>
+
+        <div class="input-group">
+          <input
+            type="text"
+            [(ngModel)]="scannedCode"
+            (keyup.enter)="lookupQRCode()"
+            placeholder="Scan or enter QR Pass Code (e.g. MHK-... or #173)" />
+          <button type="button" class="btn-primary touch-btn" (click)="lookupQRCode()">Lookup Order</button>
+        </div>
+
+        <p *ngIf="lookupError" class="error-msg">{{ lookupError }}</p>
+      </div>
+
+      <!-- Order Details & Payment Box -->
+      <div class="card order-receipt-card" *ngIf="currentOrder">
+        <div class="receipt-header">
+          <h3>Pass: {{ currentOrder.passCode }} (Queue {{ currentOrder.queueNumber }})</h3>
+          <span class="status-badge">{{ currentOrder.orderStatus }}</span>
+        </div>
+
+        <p><strong>Customer:</strong> {{ currentOrder.customer }}</p>
+        <p><strong>Dining:</strong> {{ currentOrder.diningLabel }}</p>
+        <p>
+          <strong>Payment:</strong> {{ currentOrder.paymentMethod | uppercase }} —
+          <strong>{{ currentOrder.paymentStatus }}</strong>
+        </p>
+        <p *ngIf="currentOrder.paymentStatus === 'PAID'" class="paid-cooking-note">
+          Paid online — cooking in progress.
+        </p>
+
+        <div class="table-scroll-wrapper compact-scroll">
+          <table class="receipt-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Qty</th>
+                <th>Subtotal</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let item of currentOrder.items">
+                <td>{{ item.name }}</td>
+                <td>{{ item.qty }}</td>
+                <td>₱{{ item.price * item.qty }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="total-section">
+          <span>Total:</span>
+          <strong>₱{{ currentOrder.total }}</strong>
+        </div>
+
+        <div class="action-buttons">
+          <button
+            *ngIf="currentOrder.paymentStatus !== 'PAID'"
+            type="button"
+            class="btn-success touch-btn"
+            (click)="processPayment(currentOrder)">
+            Receive Cash Payment &amp; Start Cooking
+          </button>
+
+          <button
+            *ngIf="currentOrder.paymentStatus === 'PAID' && currentOrder.orderStatus !== 'Ready for Pickup' && currentOrder.orderStatus !== 'Completed / Claimed'"
+            type="button"
+            class="btn-success touch-btn"
+            (click)="markReadyForPickup(currentOrder)">
+            Mark Ready for Pickup
+          </button>
+
+          <button
+            *ngIf="currentOrder.orderStatus !== 'Completed / Claimed'"
+            type="button"
+            class="btn-primary full-width-btn touch-btn"
+            (click)="markCompleted(currentOrder)">
+            Order Claimed / Completed
+          </button>
+
+          <button type="button" class="btn-secondary touch-btn" (click)="printReceipt(currentOrder)">Print Receipt</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 2: Staff Counter Kiosk (Image + Name Only, Stock Aware, Xendit Online Checkout) -->
+  <div class="tab-content no-print" *ngIf="activeTab === 'kiosk'">
+    <div class="scanner-grid kiosk-layout-grid">
+      <!-- Left: Counter Menu Items (Image, Name, Stock, Price, Add) -->
+      <div class="card">
+        <div class="receipt-header">
+          <h3>Counter Kiosk Menu</h3>
+          <span class="status-badge">{{ filteredKioskItems.length }} items</span>
+        </div>
+
+        <div class="input-group search-group">
+          <input
+            type="text"
+            [(ngModel)]="kioskSearchQuery"
+            placeholder="Search menu item..." />
+        </div>
+
+        <div class="category-pills-bar">
+          <button
+            type="button"
+            *ngFor="let cat of kioskCategories"
+            [class.active]="selectedKioskCategory === cat"
+            (click)="selectedKioskCategory = cat">
+            {{ cat }}
+          </button>
+        </div>
+
+        <div class="table-scroll-wrapper compact-scroll">
+          <table class="kiosk-menu-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Stock</th>
+                <th>Price</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let item of filteredKioskItems" [class.out-of-stock-row]="isItemOutOfStock(item)">
+                <td>
+                  <div class="kiosk-item-cell">
+                    <img
+                      [src]="item.image_url || 'assets/default-food.png'"
+                      [alt]="item.name"
+                      class="kiosk-item-thumb"
+                      onerror="this.src='https://via.placeholder.com/64?text=Food'"
+                    />
+                    <strong>{{ item.name }}</strong>
+                  </div>
+                </td>
+                <td>
+                  <span
+                    class="stock-pill"
+                    [class.stock-out]="getItemStock(item) <= 0"
+                    [class.stock-low]="getItemStock(item) > 0 && getItemStock(item) <= 5"
+                    [class.stock-ok]="getItemStock(item) > 5">
+                    {{ getItemStock(item) <= 0 ? 'Out of Stock' : (getItemStock(item) + ' left') }}
+                  </span>
+                </td>
+                <td><strong>₱{{ item.price }}</strong></td>
+                <td>
+                  <button
+                    type="button"
+                    class="touch-btn-sm"
+                    [class]="isItemOutOfStock(item) ? 'btn-out-of-stock' : 'btn-primary'"
+                    [disabled]="!canAddMoreToCart(item)"
+                    (click)="addItemToCounterCart(item)">
+                    {{ isItemOutOfStock(item) ? 'Out of Stock' : '+ Add' }}
+                  </button>
+                </td>
+              </tr>
+              <tr *ngIf="filteredKioskItems.length === 0">
+                <td colspan="4" class="empty-table-cell">No matching menu items found.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Right: Counter Order Builder, Queue #, Dining, Xendit Payment & Receipt Card -->
+      <div class="card order-receipt-card">
+        <div class="receipt-header">
+          <h3>Counter Order Ticket</h3>
+          <button
+            *ngIf="counterCart.length > 0"
+            type="button"
+            class="btn-secondary touch-btn-sm"
+            (click)="clearCounterCart()">
+            Clear Items
+          </button>
+        </div>
+
+        <!-- Customer & Queue Number -->
+        <div class="ticket-meta-grid">
+          <div>
+            <label class="field-label">Customer Name</label>
+            <input
+              type="text"
+              [(ngModel)]="counterCustomerName"
+              placeholder="Walk-In Customer"
+              class="field-input" />
+          </div>
+
+          <div>
+            <label class="field-label">Queue Number</label>
+            <div class="queue-input-row">
+              <input
+                type="text"
+                [(ngModel)]="counterQueueNumber"
+                placeholder="#001"
+                class="field-input queue-bold-input" />
+              <button type="button" class="btn-secondary touch-btn-sm" (click)="refreshCounterQueueNumber()" title="New Queue #">
+                New #
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dining Option: Dine-In or Take-Out -->
+        <div class="option-block">
+          <label class="field-label">Dining Option</label>
+          <div class="two-col-options">
+            <button
+              type="button"
+              class="touch-btn"
+              [class]="counterDiningOption === 'dine-in' ? 'btn-primary' : 'btn-secondary'"
+              (click)="counterDiningOption = 'dine-in'">
+              Dine-In
+            </button>
+            <button
+              type="button"
+              class="touch-btn"
+              [class]="counterDiningOption === 'take-out' ? 'btn-primary' : 'btn-secondary'"
+              (click)="counterDiningOption = 'take-out'">
+              Take-Out
+            </button>
+          </div>
+        </div>
+
+        <!-- Payment Option: Cash or Xendit Online Payment -->
+        <div class="option-block">
+          <label class="field-label">Payment Option (Xendit Online / Cash)</label>
+          <div class="two-col-options">
+            <button
+              type="button"
+              class="touch-btn"
+              [class]="counterPaymentOption === 'cash' ? 'btn-primary' : 'btn-secondary'"
+              (click)="counterPaymentOption = 'cash'">
+              Cash
+            </button>
+            <button
+              type="button"
+              class="touch-btn"
+              [class]="counterPaymentOption === 'gcash' ? 'btn-primary' : 'btn-secondary'"
+              (click)="counterPaymentOption = 'gcash'">
+              Xendit GCash
+            </button>
+            <button
+              type="button"
+              class="touch-btn"
+              [class]="counterPaymentOption === 'maya' ? 'btn-primary' : 'btn-secondary'"
+              (click)="counterPaymentOption = 'maya'">
+              Xendit Maya
+            </button>
+            <button
+              type="button"
+              class="touch-btn"
+              [class]="counterPaymentOption === 'card' ? 'btn-primary' : 'btn-secondary'"
+              (click)="counterPaymentOption = 'card'">
+              Xendit Card
+            </button>
+          </div>
+        </div>
+
+        <!-- Added Items List (Delete / Adjust Qty) -->
+        <div *ngIf="counterCart.length === 0" class="note empty-cart-note">
+          No items added yet. Select available items from the counter menu.
+        </div>
+
+        <div class="table-scroll-wrapper compact-scroll" *ngIf="counterCart.length > 0">
+          <table class="receipt-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Qty</th>
+                <th>Subtotal</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let line of counterCart">
+                <td>
+                  <div class="kiosk-item-cell">
+                    <img
+                      [src]="line.image_url || 'assets/default-food.png'"
+                      [alt]="line.name"
+                      class="kiosk-item-thumb-sm"
+                      onerror="this.src='https://via.placeholder.com/48?text=Food'"
+                    />
+                    <span>{{ line.name }}</span>
+                  </div>
+                </td>
+                <td>
+                  <div class="qty-stepper">
+                    <button type="button" class="btn-secondary qty-btn-step" (click)="decreaseCounterQty(line)">-</button>
+                    <strong>{{ line.quantity }}</strong>
+                    <button
+                      type="button"
+                      class="btn-secondary qty-btn-step"
+                      [disabled]="line.quantity >= getItemStock(line)"
+                      (click)="increaseCounterQty(line)">
+                      +
+                    </button>
+                  </div>
+                </td>
+                <td>₱{{ line.price * line.quantity }}</td>
+                <td>
+                  <button
+                    type="button"
+                    class="btn-secondary qty-btn-step"
+                    (click)="removeItemFromCounterCart(line)"
+                    title="Delete item">
+                    Remove
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="total-section" *ngIf="counterCart.length > 0">
+          <span>Total ({{ counterDiningOption === 'dine-in' ? 'Dine-In' : 'Take-Out' }} • {{ counterPaymentOption | uppercase }}):</span>
+          <strong>₱{{ getCounterSubtotal() }}</strong>
+        </div>
+
+        <p *ngIf="counterOrderError" class="error-msg">{{ counterOrderError }}</p>
+        <p *ngIf="counterOrderSuccess" class="paid-cooking-note">{{ counterOrderSuccess }}</p>
+
+        <div *ngIf="xenditCheckoutUrl" class="xendit-link-box">
+          <a [href]="xenditCheckoutUrl" target="_blank" rel="noopener noreferrer" class="btn-primary full-width-btn touch-btn">
+            Open Xendit Payment Checkout
+          </a>
+        </div>
+
+        <div class="action-buttons">
+          <button
+            type="button"
+            class="btn-success full-width-btn touch-btn"
+            [disabled]="submittingCounterOrder || counterCart.length === 0"
+            (click)="placeCounterOrder(false)">
+            Create Counter Order (Queue {{ counterQueueNumber }})
+          </button>
+          <button
+            type="button"
+            class="btn-primary full-width-btn touch-btn"
+            [disabled]="submittingCounterOrder || counterCart.length === 0"
+            (click)="placeCounterOrder(true)">
+            Create &amp; Print Receipt
+          </button>
+          <button
+            *ngIf="receiptOrder"
+            type="button"
+            class="btn-secondary full-width-btn touch-btn"
+            (click)="printReceipt(receiptOrder)">
+            Print Last Receipt ({{ receiptOrder.queueNumber }})
+          </button>
+        </div>
+
+        <!-- Unified Order / Receipt Card for BOTH Cash & Cashless -->
+        <div class="card order-receipt-card" *ngIf="receiptOrder" style="margin-top: 16px;">
+          <div class="receipt-header">
+            <h3>Pass: {{ receiptOrder.passCode }} (Queue {{ receiptOrder.queueNumber }})</h3>
+            <span class="status-badge">{{ receiptOrder.orderStatus }}</span>
+          </div>
+
+          <p><strong>Customer:</strong> {{ receiptOrder.customer }}</p>
+          <p><strong>Dining:</strong> {{ receiptOrder.diningLabel }}</p>
+          <p>
+            <strong>Payment:</strong> {{ receiptOrder.paymentMethod | uppercase }} —
+            <strong>{{ receiptOrder.paymentStatus }}</strong>
+          </p>
+
+          <table class="receipt-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Qty</th>
+                <th>Subtotal</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let item of receiptOrder.items">
+                <td>{{ item.name }}</td>
+                <td>{{ item.qty }}</td>
+                <td>₱{{ item.price * item.qty }}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="total-section">
+            <span>Total:</span>
+            <strong>₱{{ receiptOrder.total }}</strong>
+          </div>
+
+          <div class="action-buttons">
+            <button
+              *ngIf="receiptOrder.paymentStatus !== 'PAID'"
+              type="button"
+              class="btn-success touch-btn"
+              (click)="processPayment(receiptOrder)">
+              Receive Cash Payment &amp; Start Cooking
+            </button>
+
+            <button
+              *ngIf="receiptOrder.orderStatus !== 'Completed / Claimed'"
+              type="button"
+              class="btn-primary full-width-btn touch-btn"
+              (click)="markCompleted(receiptOrder)">
+              Order Claimed / Completed
+            </button>
+
+            <button type="button" class="btn-secondary touch-btn" (click)="printReceipt(receiptOrder)">
+              Print Receipt
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 3: Active Orders Summary (Vertical Separate Tables) -->
+  <div class="tab-content orders-vertical-stack no-print" *ngIf="activeTab === 'orders'">
+    <!-- 1. Upcoming Orders Table -->
+    <section class="order-section-card section-upcoming">
+      <div class="section-card-header">
+        <div class="section-title-group">
+          <h3>Upcoming Orders (Unpaid / Cash / Xendit Pending)</h3>
+          <small>Orders awaiting payment confirmation before kitchen prep</small>
+        </div>
+        <span class="status-badge badge-upcoming">{{ upcomingOrders.length }}</span>
+      </div>
+
+      <div class="table-scroll-wrapper">
+        <table class="order-group-table">
+          <thead>
+            <tr>
+              <th>Queue / Ref</th>
+              <th>Customer</th>
+              <th>Dining</th>
+              <th>Method</th>
+              <th>Total</th>
+              <th>Status</th>
+              <th>Time</th>
+              <th>Quick Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let ord of upcomingOrders" (click)="currentOrder = ord; receiptOrder = ord; activeTab = 'scanner'" class="clickable-row">
+              <td><strong>Queue {{ ord.queueNumber }}</strong><br><small>{{ ord.passCode }}</small></td>
+              <td>{{ ord.customer }}</td>
+              <td>{{ ord.diningLabel }}</td>
+              <td>{{ ord.paymentMethod | uppercase }} ({{ ord.paymentStatus }})</td>
+              <td>₱{{ ord.total }}</td>
+              <td><span class="status-badge badge-upcoming">{{ ord.orderStatus }}</span></td>
+              <td>{{ ord.time }}</td>
+              <td (click)="$event.stopPropagation()">
+                <button type="button" class="btn-quick-success" (click)="processPayment(ord)">
+                  Paid &amp; Cook
+                </button>
+              </td>
+            </tr>
+            <tr *ngIf="upcomingOrders.length === 0">
+              <td colspan="8" class="empty-table-cell">No upcoming unpaid orders.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 2. Pending Orders Table -->
+    <section class="order-section-card section-pending">
+      <div class="section-card-header">
+        <div class="section-title-group">
+          <h3>Pending Orders (Paid • In Progress)</h3>
+          <small>Paid orders currently cooking or ready for customer pickup</small>
+        </div>
+        <span class="status-badge badge-pending">{{ pendingOrders.length }}</span>
+      </div>
+
+      <div class="table-scroll-wrapper">
+        <table class="order-group-table">
+          <thead>
+            <tr>
+              <th>Queue / Ref</th>
+              <th>Customer</th>
+              <th>Dining</th>
+              <th>Method</th>
+              <th>Total</th>
+              <th>Status</th>
+              <th>Time</th>
+              <th>Quick Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let ord of pendingOrders" (click)="currentOrder = ord; receiptOrder = ord; activeTab = 'scanner'" class="clickable-row">
+              <td><strong>Queue {{ ord.queueNumber }}</strong><br><small>{{ ord.passCode }}</small></td>
+              <td>{{ ord.customer }}</td>
+              <td>{{ ord.diningLabel }}</td>
+              <td>{{ ord.paymentMethod | uppercase }} ({{ ord.paymentStatus }})</td>
+              <td>₱{{ ord.total }}</td>
+              <td><span class="status-badge badge-pending">{{ ord.orderStatus }}</span></td>
+              <td>{{ ord.time }}</td>
+              <td (click)="$event.stopPropagation()">
+                <div class="quick-actions-row">
+                  <button
+                    *ngIf="ord.orderStatus !== 'Ready for Pickup'"
+                    type="button"
+                    class="btn-quick-ready"
+                    (click)="markReadyForPickup(ord)">
+                    Ready
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-quick-complete"
+                    (click)="markCompleted(ord)">
+                    Complete
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr *ngIf="pendingOrders.length === 0">
+              <td colspan="8" class="empty-table-cell">No pending paid orders.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 3. Completed Orders Grouped by Month & Date (Latest on Top) -->
+    <section class="order-section-card section-completed">
+      <div class="section-card-header">
+        <div class="section-title-group">
+          <h3>Completed Orders</h3>
+          <small>Latest completed orders on top, grouped by month and date</small>
+        </div>
+        <span class="status-badge badge-completed">{{ completedOrders.length }}</span>
+      </div>
+
+      <!-- Month Filter Pills -->
+      <div class="completed-filter-bar" *ngIf="completedOrders.length > 0">
+        <button
+          type="button"
+          [class.active]="selectedCompletedMonth === 'all'"
+          (click)="selectedCompletedMonth = 'all'">
+          All Months ({{ completedOrders.length }})
+        </button>
+        <button
+          type="button"
+          *ngFor="let m of completedMonthOptions"
+          [class.active]="selectedCompletedMonth === m.key"
+          (click)="selectedCompletedMonth = m.key">
+          {{ m.label }} ({{ m.count }})
+        </button>
+      </div>
+
+      <div *ngIf="completedGroupedByMonthAndDate.length === 0" class="empty-table-cell">
+        No completed orders yet.
+      </div>
+
+      <!-- Month Blocks -->
+      <div *ngFor="let monthGroup of completedGroupedByMonthAndDate" class="completed-month-block">
+        <div class="completed-month-banner">
+          <span>{{ monthGroup.monthLabel }}</span>
+          <span class="month-meta">{{ monthGroup.count }} orders • ₱{{ monthGroup.totalAmount }}</span>
+        </div>
+
+        <!-- Date Sub-Blocks inside each Month -->
+        <div *ngFor="let dateGroup of monthGroup.dateGroups" class="completed-date-block">
+          <div class="completed-date-subheader">
+            <span>{{ dateGroup.dateLabel }}</span>
+            <span class="date-meta">{{ dateGroup.count }} completed • ₱{{ dateGroup.totalAmount }}</span>
+          </div>
+
+          <div class="table-scroll-wrapper">
+            <table class="order-group-table">
+              <thead>
+                <tr>
+                  <th>Queue / Ref</th>
+                  <th>Customer</th>
+                  <th>Dining</th>
+                  <th>Method</th>
+                  <th>Total</th>
+                  <th>Status</th>
+                  <th>Date &amp; Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  *ngFor="let ord of dateGroup.orders"
+                  (click)="currentOrder = ord; receiptOrder = ord; activeTab = 'scanner'"
+                  class="clickable-row">
+                  <td><strong>Queue {{ ord.queueNumber }}</strong><br><small>{{ ord.passCode }}</small></td>
+                  <td>{{ ord.customer }}</td>
+                  <td>{{ ord.diningLabel }}</td>
+                  <td>{{ ord.paymentMethod | uppercase }} ({{ ord.paymentStatus }})</td>
+                  <td>₱{{ ord.total }}</td>
+                  <td><span class="status-badge badge-completed">{{ ord.orderStatus }}</span></td>
+                  <td>
+                    <div class="datetime-cell">
+                      <strong>{{ ord.dateLabel }}</strong>
+                      <small>{{ ord.time }}</small>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Tab 4: Staff Stocks View (View Only for Staff; Adjust/Restock for Admin Only) -->
+  <div class="tab-content no-print" *ngIf="activeTab === 'stocks'">
+    <section class="order-section-card section-stocks">
+      <div class="section-card-header">
+        <div class="section-title-group">
+          <h3>Kitchen &amp; Counter Stocks</h3>
+          <small *ngIf="!isAdminUser">View-only stock monitor for staff — only Admin can add, remove, or restock items</small>
+          <small *ngIf="isAdminUser">Admin mode — adjust or restock item quantities below</small>
+        </div>
+        <div class="stock-summary-badges">
+          <span class="status-badge badge-pending">Low: {{ lowStockCount }}</span>
+          <span class="status-badge badge-upcoming">Out: {{ outOfStockCount }}</span>
+        </div>
+      </div>
+
+      <div class="stock-controls-pad">
+        <div class="input-group search-group">
+          <input
+            type="text"
+            [(ngModel)]="stockSearchQuery"
+            placeholder="Search item or category..." />
+        </div>
+
+        <div class="category-pills-bar">
+          <button type="button" [class.active]="stockFilter === 'all'" (click)="stockFilter = 'all'">
+            All ({{ menuItems.length }})
+          </button>
+          <button type="button" [class.active]="stockFilter === 'low'" (click)="stockFilter = 'low'">
+            Low Stock ({{ lowStockCount }})
+          </button>
+          <button type="button" [class.active]="stockFilter === 'out'" (click)="stockFilter = 'out'">
+            Out of Stock ({{ outOfStockCount }})
+          </button>
+        </div>
+
+        <p *ngIf="isAdminUser && stockStatusMessage" class="paid-cooking-note">{{ stockStatusMessage }}</p>
+      </div>
+
+      <div class="table-scroll-wrapper">
+        <table class="order-group-table">
+          <thead>
+            <tr>
+              <th>Item</th>
+              <th>Category</th>
+              <th>Current Stock</th>
+              <th>Status</th>
+              <th>{{ isAdminUser ? 'Adjust / Restock' : 'Access' }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let item of filteredStockItems">
+              <td>
+                <div class="kiosk-item-cell">
+                  <img
+                    [src]="item.image_url || 'assets/default-food.png'"
+                    [alt]="item.name"
+                    class="kiosk-item-thumb-sm"
+                    onerror="this.src='https://via.placeholder.com/48?text=Food'"
+                  />
+                  <strong>{{ item.name }}</strong>
+                </div>
+              </td>
+              <td>{{ item.category }}</td>
+              <td><strong>{{ getItemStock(item) }}</strong></td>
+              <td>
+                <span
+                  class="stock-pill"
+                  [class.stock-out]="getItemStock(item) <= 0"
+                  [class.stock-low]="getItemStock(item) > 0 && getItemStock(item) <= 5"
+                  [class.stock-ok]="getItemStock(item) > 5">
+                  {{ getItemStock(item) <= 0 ? 'Out of Stock' : (getItemStock(item) <= 5 ? 'Low Stock' : 'In Stock') }}
+                </span>
+              </td>
+              <td>
+                <div *ngIf="isAdminUser" class="stock-adjust-row">
+                  <button type="button" class="btn-secondary qty-btn-step" (click)="adjustStock(item, -1)" [disabled]="getItemStock(item) <= 0">-</button>
+                  <button type="button" class="btn-secondary qty-btn-step" (click)="adjustStock(item, 1)">+</button>
+                  <input
+                    type="number"
+                    min="1"
+                    [(ngModel)]="stockRestockAmount[getStockKey(item)]"
+                    class="restock-num-input" />
+                  <button type="button" class="btn-primary touch-btn-sm" (click)="applyRestockAmount(item)">
+                    + Restock
+                  </button>
+                </div>
+                <span *ngIf="!isAdminUser" class="admin-only-tag">Admin Only</span>
+              </td>
+            </tr>
+            <tr *ngIf="filteredStockItems.length === 0">
+              <td colspan="5" class="empty-table-cell">No items match this stock filter.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- Printable Receipt Area (Visible when printing) -->
+  <div class="card order-receipt-card printable-receipt" *ngIf="receiptOrder || currentOrder">
+    <div class="receipt-header">
+      <h3>MR. HUNGRY KITCHEN — RECEIPT</h3>
+      <span class="status-badge">Queue {{ (receiptOrder || currentOrder).queueNumber }}</span>
+    </div>
+    <p><strong>Order Ref:</strong> {{ (receiptOrder || currentOrder).passCode }}</p>
+    <p><strong>Customer:</strong> {{ (receiptOrder || currentOrder).customer }}</p>
+    <p><strong>Dining:</strong> {{ (receiptOrder || currentOrder).diningLabel }}</p>
+    <p>
+      <strong>Payment:</strong> {{ (receiptOrder || currentOrder).paymentMethod | uppercase }} —
+      <strong>{{ (receiptOrder || currentOrder).paymentStatus }}</strong>
+    </p>
+    <p><strong>Status:</strong> {{ (receiptOrder || currentOrder).orderStatus }}</p>
+    <p><strong>Time:</strong> {{ (receiptOrder || currentOrder).dateLabel }} {{ (receiptOrder || currentOrder).time }}</p>
+
+    <table class="receipt-table">
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th>Qty</th>
+          <th>Subtotal</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr *ngFor="let item of (receiptOrder || currentOrder).items">
+          <td>{{ item.name }}</td>
+          <td>{{ item.qty }}</td>
+          <td>₱{{ item.price * item.qty }}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="total-section">
+      <span>Total:</span>
+      <strong>₱{{ (receiptOrder || currentOrder).total }}</strong>
+    </div>
+  </div>
+</div>

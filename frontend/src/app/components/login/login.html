@@ -1,0 +1,147 @@
+<!-- Loading Overlay Screen -->
+<div class="loading-overlay" *ngIf="isLoading">
+  <div class="loader-content">
+    <div class="animated-logo-box">
+      <img src="../../../assets/2.png" alt="Mr. Hungry Kitchen Logo" class="bouncing-logo" />
+    </div>
+    <span style="color: #f97316; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase;">Mr. Hungry Kitchen</span>
+    <h3 style="margin: 6px 0 4px 0; color: #0f172a; font-size: 1.4rem;">Loading Portal...</h3>
+    <p style="color: #64748b; font-size: 0.9rem; margin: 0;">{{ currentLoadingMessage }}</p>
+  </div>
+</div>
+
+<!-- Main Login Container -->
+<div class="login-container">
+  <div class="login-card">
+    <div class="brand-header">
+      <div class="brand-logo-container">
+        <img src="../../../assets/2.png" alt="Mr. Hungry Kitchen Logo" class="brand-logo-img" />
+      </div>
+      <h2>Mr. Hungry Kitchen</h2>
+      <p>Sign In / Sign Up to pre-order</p>
+    </div>
+
+    <form class="login-form" (ngSubmit)="onLogin()">
+      <!-- Separate Username Field -->
+      <div class="form-group">
+        <label for="username">Username</label>
+        <input type="text" id="username" [(ngModel)]="usernameInput" name="username" placeholder="Enter your username" />
+      </div>
+
+      <!-- Separate Email Field -->
+      <div class="form-group">
+        <label for="email">Email Address</label>
+        <input type="email" id="email" [(ngModel)]="emailInput" name="email" placeholder="Enter your email address" />
+      </div>
+
+      <div class="form-group">
+        <div class="label-row">
+          <label for="password">Password</label>
+          <button type="button" class="link-btn" (click)="openChangePasswordModal()">Change Password</button>
+        </div>
+        <input type="password" id="password" [(ngModel)]="passwordInput" name="password" placeholder="Enter your password" />
+      </div>
+
+      <!-- Terms & Agreement Checkbox for Email Usage -->
+      <div class="form-group checkbox-group">
+        <input type="checkbox" id="terms" [(ngModel)]="agreeTerms" name="terms" />
+        <label for="terms" class="checkbox-label">
+          I agree that my email will not be used for personal marketing, but strictly for identification and account security purposes.
+        </label>
+      </div>
+
+      <button type="submit" class="submit-btn">Sign In / Sign Up</button>
+    </form>
+
+    <div class="login-footer">
+      <p>Are you staff or admin? Log in above with your assigned credentials to access your control panel.</p>
+      <a routerLink="/menu" class="back-link">← Back to Menu (Browse as Guest)</a>
+    </div>
+  </div>
+</div>
+
+<!-- Change Password Modal -->
+<div class="modal-backdrop" *ngIf="showChangePasswordModal" (click)="closeChangePasswordModal()">
+  <div class="custom-modal change-password-modal" (click)="$event.stopPropagation()">
+    <h3>Change Password</h3>
+    <p class="modal-subtitle">Enter your account email, current password, and a new password.</p>
+
+    <form (ngSubmit)="onChangePassword()" class="change-password-form">
+      <div class="form-group text-left">
+        <label for="cpEmail">Email Address</label>
+        <input
+          type="email"
+          id="cpEmail"
+          [(ngModel)]="cpEmailInput"
+          name="cpEmail"
+          placeholder="Enter your email address"
+          [disabled]="isChangingPassword"
+        />
+      </div>
+
+      <div class="form-group text-left">
+        <label for="cpCurrentPassword">Current Password</label>
+        <input
+          type="password"
+          id="cpCurrentPassword"
+          [(ngModel)]="cpCurrentPasswordInput"
+          name="cpCurrentPassword"
+          placeholder="Enter current password"
+          [disabled]="isChangingPassword"
+        />
+      </div>
+
+      <div class="form-group text-left">
+        <label for="cpNewPassword">New Password</label>
+        <input
+          type="password"
+          id="cpNewPassword"
+          [(ngModel)]="cpNewPasswordInput"
+          name="cpNewPassword"
+          placeholder="At least 6 characters"
+          [disabled]="isChangingPassword"
+        />
+      </div>
+
+      <div class="form-group text-left">
+        <label for="cpConfirmPassword">Confirm New Password</label>
+        <input
+          type="password"
+          id="cpConfirmPassword"
+          [(ngModel)]="cpConfirmPasswordInput"
+          name="cpConfirmPassword"
+          placeholder="Re-enter new password"
+          [disabled]="isChangingPassword"
+        />
+      </div>
+
+      <p class="form-feedback error" *ngIf="cpErrorMessage">{{ cpErrorMessage }}</p>
+      <p class="form-feedback success" *ngIf="cpSuccessMessage">{{ cpSuccessMessage }}</p>
+
+      <div class="modal-actions-row">
+        <button
+          type="button"
+          class="secondary-modal-btn"
+          (click)="closeChangePasswordModal()"
+          [disabled]="isChangingPassword">
+          Close
+        </button>
+        <button
+          type="submit"
+          class="modal-btn"
+          [disabled]="isChangingPassword">
+          {{ isChangingPassword ? 'Updating...' : 'Update Password' }}
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Account Status / Notice Alert Modal -->
+<div class="modal-backdrop" *ngIf="showAccountAlert">
+  <div class="custom-modal">
+    <h3>Account Notice</h3>
+    <p>{{ accountAlertMessage }}</p>
+    <button class="modal-btn" (click)="closeModal()">OK, Got it</button>
+  </div>
+</div>

@@ -1,0 +1,758 @@
+<div class="app-wrapper">
+  <!-- Full-Screen Animated Brand Loading Overlay -->
+  <div class="loading-overlay" *ngIf="loading">
+    <div class="loader-content">
+      <div class="animated-logo-box">
+        <img src="../../../assets/2.png" alt="Mr. Hungry Kitchen Logo" class="bouncing-logo" />
+      </div>
+      <h3>MR HUNGRY <span class="orange-text">KITCHEN</span></h3>
+      <p class="loading-phrase">{{ currentLoadingMessage }}</p>
+      <div class="loading-dots">
+        <span></span><span></span><span></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Responsive Top Header -->
+  <header class="menu-banner">
+    <div class="banner-inner">
+      <div class="brand-group">
+        <img src="../../../assets/1.png" alt="Mr Hungry Logo" class="header-logo-img" />
+        <div class="brand-text">
+          <h2>MR HUNGRY <span class="orange-text">KITCHEN</span></h2>
+          <p>SATISFY EVERY CRAVING • FAST ORDER & QR PASS</p>
+        </div>
+      </div>
+
+      <!-- Desktop Navigation Actions -->
+      <div class="desktop-nav">
+        <button *ngIf="isAdminUser" routerLink="/admin-dashboard" class="admin-return-btn">
+           Back to Admin Dashboard
+        </button>
+        <button *ngIf="isStaffUser" routerLink="/kiosk" class="admin-return-btn">
+           Back to Staff Dashboard
+        </button>
+        <button class="nav-pill active"> Menu</button>
+        <button routerLink="/passes" class="nav-pill"> Order History</button>
+
+        <button *ngIf="!currentUser" routerLink="/login" class="login-link-btn">Sign In / Sign Up</button>
+
+        <div *ngIf="currentUser" class="user-profile-menu" style="display: inline-flex; align-items: center; gap: 10px; margin-left: 10px;">
+          <span style="color: #0f172a; font-weight: 700; font-size: 0.9rem;"> {{ currentUser.name }}</span>
+          <button (click)="logout()" class="btn-logout" style="background: #ef4444; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.85rem;">Log Out</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Pre-order Notice Bar -->
+  <div class="notice-bar">
+    <div class="notice-inner">
+      <span>🔥</span>
+      <p><strong>Pre-Order Mode:</strong> Pay online to start cooking immediately for quick pickup, or pay cash at the counter!</p>
+    </div>
+  </div>
+
+  <!-- Hero Banner featuring Image Slideshow Carousel -->
+  <div class="hero-container">
+    <div class="hero-banner">
+      <div class="hero-slides-wrapper">
+        <img
+          *ngFor="let slide of slides; let i = index"
+          [src]="slide"
+          [class.active]="i === currentSlideIndex"
+          alt="Mr. Hungry Kitchen Dining Lounge Slideshow"
+          class="hero-bg-img"
+        />
+      </div>
+      <div class="hero-overlay">
+        <span class="hero-tag">PASTA • WINGS • NACHOS • FRIES • RICE MEALS</span>
+        <h1>Fuel Your Craving. Dine In or Pick Up!</h1>
+        <p>Relax in our cozy lounge or order ahead for fast counter pickup.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Content Area -->
+  <div class="main-layout">
+    <!-- Left Column: Categories & Menu Grid -->
+    <div class="menu-column">
+      <div class="category-scroll">
+        <button
+          *ngFor="let cat of categories"
+          [class.active]="selectedCategory === cat"
+          (click)="selectCategory(cat)"
+          class="category-pill">
+          {{ cat }}
+        </button>
+      </div>
+
+      <!-- Stock Alert Banner -->
+      <div
+        *ngIf="stockNoticeMessage"
+        class="stock-notice-banner"
+        style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 0.86rem; font-weight: 600;">
+        <span>⚠️ {{ stockNoticeMessage }}</span>
+        <button
+          type="button"
+          (click)="clearStockNotice()"
+          aria-label="Dismiss stock notice"
+          style="background: transparent; border: none; color: #991b1b; font-weight: 700; cursor: pointer; font-size: 0.95rem;">
+          ✕
+        </button>
+      </div>
+
+      <section class="menu-section">
+        <div class="section-header">
+          <h3>{{ selectedCategory }}</h3>
+          <span class="item-count" *ngIf="!loading">{{ filteredItems.length }} items</span>
+        </div>
+
+        <p *ngIf="loading" class="loading-text">Loading fresh menu items...</p>
+
+        <!-- Responsive Product Grid -->
+        <div class="product-grid" *ngIf="!loading">
+          <div
+            class="product-card"
+            *ngFor="let item of filteredItems"
+            [class.out-of-stock]="isOutOfStock(item)"
+            [style.opacity]="isOutOfStock(item) ? '0.72' : '1'">
+            <div class="product-image-wrapper" style="position: relative;">
+              <img
+                [src]="item.image_url || 'assets/default-food.png'"
+                [alt]="item.name"
+                class="product-img"
+                onerror="this.src='https://via.placeholder.com/150?text=Mr.+Hungry'"
+              />
+              <span
+                *ngIf="isOutOfStock(item)"
+                class="no-stock-badge"
+                style="position: absolute; top: 8px; right: 8px; background: #dc2626; color: #ffffff; padding: 4px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.02em;">
+                No stock
+              </span>
+            </div>
+            <div class="product-info">
+              <h4>{{ item.name }}</h4>
+              <p>{{ item.description }}</p>
+              <small
+                *ngIf="isOutOfStock(item)"
+                class="no-stock-label"
+                style="display: inline-block; margin-bottom: 6px; color: #dc2626; font-weight: 700; font-size: 0.8rem;">
+                No stock
+              </small>
+              <div class="card-footer">
+                <span class="price">₱{{ item.price }}</span>
+                <button
+                  type="button"
+                  class="add-btn"
+                  [class.disabled-stock]="isOutOfStock(item)"
+                  [disabled]="isOutOfStock(item)"
+                  [style.background]="isOutOfStock(item) ? '#e4e4e7' : ''"
+                  [style.color]="isOutOfStock(item) ? '#71717a' : ''"
+                  [style.cursor]="isOutOfStock(item) ? 'not-allowed' : 'pointer'"
+                  (click)="onAddToCart(item)">
+                  {{ isOutOfStock(item) ? 'No stock' : '+ Add' }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Right Column: Sticky Desktop Cart Summary -->
+    <aside class="desktop-cart-sidebar">
+      <div class="cart-card">
+        <div class="cart-header-row">
+          <h3>🛒 Your Order ({{ getTotalItemCount() }})</h3>
+          <button *ngIf="cart.length > 0" type="button" class="clear-all-btn" (click)="clearCart()">
+            Clear All
+          </button>
+        </div>
+
+        <div *ngIf="cart.length === 0" class="empty-cart">
+          <p>Your tray is empty.</p>
+          <small>Select items from the menu to start your pre-order.</small>
+        </div>
+
+        <ul *ngIf="cart.length > 0" class="cart-list">
+          <li *ngFor="let item of cart" class="cart-item">
+            <div class="cart-item-top">
+              <span class="cart-item-name">{{ item.name }}</span>
+              <button
+                type="button"
+                class="delete-item-btn"
+                (click)="removeFromCart(item)"
+                title="Delete item">
+                🗑️ Delete
+              </button>
+            </div>
+            <div class="cart-item-bottom">
+              <div class="qty-controls">
+                <button type="button" class="qty-btn" (click)="decreaseQuantity(item)">−</button>
+                <input
+                  type="number"
+                  min="1"
+                  [max]="getAvailableStock(item) ?? null"
+                  class="qty-input-sm"
+                  [ngModel]="item.quantity"
+                  (ngModelChange)="updateCartQuantity(item, $event)"
+                />
+                <button
+                  type="button"
+                  class="qty-btn"
+                  [disabled]="getAvailableStock(item) !== null && item.quantity >= getAvailableStock(item)!"
+                  (click)="increaseQuantity(item)">
+                  +
+                </button>
+              </div>
+              <strong class="cart-item-subtotal">₱{{ item.price * item.quantity }}</strong>
+            </div>
+          </li>
+        </ul>
+
+        <!-- Loyalty Stamp Card: 1 Stamp Per Separate Date (Up to 10) -->
+        <div
+          *ngIf="isLoggedIn"
+          class="loyalty-card-box"
+          style="margin: 12px 0; padding: 12px; border-radius: 10px; background: #fff7ed; border: 1px solid #fed7aa;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+            <strong style="font-size: 0.85rem; color: #9a3412;">🏅 Loyalty Stamp Card</strong>
+            <span style="font-size: 0.78rem; font-weight: 700; color: #c2410c;">
+              {{ loyalty.stamps }} / {{ loyalty.goal }} Dates
+            </span>
+          </div>
+
+          <div style="display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin: 8px 0;">
+            <span
+              *ngFor="let filled of stampSlots"
+              style="height: 8px; border-radius: 999px;"
+              [style.background]="filled ? '#f97316' : '#fed7aa'">
+            </span>
+          </div>
+
+          <p style="margin: 0; font-size: 0.76rem; color: #7c2d12; line-height: 1.35;">
+            {{ loyaltyNotice }}
+          </p>
+
+          <div *ngIf="loyalty.rewardUnlocked && cart.length > 0" style="margin-top: 8px;">
+            <label style="display: flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 600; color: #18181b;">
+              <input type="checkbox" [(ngModel)]="applyRewardToOrder" />
+              Redeem 10-Date Loyalty Reward
+            </label>
+
+            <select
+              *ngIf="applyRewardToOrder"
+              [(ngModel)]="loyalty.selectedReward"
+              style="margin-top: 6px; width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid #fdba74; font-size: 0.8rem; background: #ffffff;">
+              <option value="FREE_DRINK">Free Drink (1 item from Drinks)</option>
+              <option value="FREE_FRIES">Free Fries (1 item from Fries & Sides)</option>
+              <option value="DISCOUNT_15">15% Loyalty Discount</option>
+            </select>
+          </div>
+        </div>
+
+        <div
+          *ngIf="cart.length > 0 && getLoyaltyDiscountAmount() > 0"
+          style="display: flex; justify-content: space-between; font-size: 0.85rem; color: #15803d; margin-bottom: 6px;">
+          <span>Loyalty Reward ({{ getRewardLabel(loyalty.selectedReward) }}):</span>
+          <strong>-₱{{ getLoyaltyDiscountAmount() }}</strong>
+        </div>
+
+        <div *ngIf="cart.length > 0" class="cart-total">
+          <span>Total:</span>
+          <strong>₱{{ getCartTotal() }}</strong>
+        </div>
+
+        <button type="button" class="checkout-btn" [disabled]="cart.length === 0" (click)="proceedToQrPass()">
+          Proceed to QR Pass
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Mobile Floating Cart Bar -->
+  <div class="mobile-cart-tray" *ngIf="cart.length > 0">
+    <div class="tray-info">
+      <span class="tray-badge">{{ getTotalItemCount() }}</span>
+      <div>
+        <strong>Cart Tray</strong>
+        <small>Total: ₱{{ getCartTotal() }}</small>
+      </div>
+    </div>
+    <button type="button" class="tray-btn" (click)="openMobileCartModal()">View Order →</button>
+  </div>
+
+  <!-- Mobile Bottom Navigation Bar -->
+  <nav class="mobile-bottom-nav">
+    <button type="button" class="mobile-nav-item active" (click)="closeMobileCartModal()">
+      <small>Menu</small>
+    </button>
+    <button type="button" class="mobile-nav-item" (click)="openMobileCartModal()">
+      <small>Cart ({{ getTotalItemCount() }})</small>
+    </button>
+    <button routerLink="/passes" class="mobile-nav-item">
+      <small>History</small>
+    </button>
+    <button *ngIf="isAdminUser" routerLink="/admin-dashboard" class="mobile-nav-item">
+      <small>Admin</small>
+    </button>
+    <button *ngIf="isStaffUser" routerLink="/kiosk" class="mobile-nav-item">
+      <small>Staff</small>
+    </button>
+
+    <button *ngIf="!currentUser" routerLink="/login" class="mobile-nav-item">
+      <span></span>
+      <small>Sign In</small>
+    </button>
+    <button *ngIf="currentUser" (click)="logout()" class="mobile-nav-item" style="border: none; background: transparent; cursor: pointer;">
+      <span></span>
+      <small>Log Out</small>
+    </button>
+  </nav>
+</div>
+
+<!-- =========================================
+     ADD / SET QUANTITY POP-UP MODAL
+     ========================================= -->
+<div class="modal-backdrop" *ngIf="showAddModal && selectedProduct" (click)="closeAddModal()">
+  <div class="quantity-modal" (click)="$event.stopPropagation()">
+    <button type="button" class="modal-close-x" (click)="closeAddModal()" aria-label="Close popup">✕</button>
+
+    <div class="qty-modal-header">
+      <img
+        [src]="selectedProduct.image_url || 'assets/default-food.png'"
+        [alt]="selectedProduct.name"
+        class="qty-modal-img"
+        onerror="this.src='https://via.placeholder.com/150?text=Mr.+Hungry'"
+      />
+      <div class="qty-modal-meta">
+        <span class="qty-modal-category">{{ selectedProduct.category }}</span>
+        <h3>{{ selectedProduct.name }}</h3>
+        <p>{{ selectedProduct.description }}</p>
+        <div class="qty-modal-unit-price">₱{{ selectedProduct.price }} each</div>
+        <small
+          *ngIf="getAvailableStock(selectedProduct) !== null"
+          style="display: block; margin-top: 4px; color: #52525b; font-weight: 600;">
+          {{ getStockLabel(selectedProduct) }}
+        </small>
+      </div>
+    </div>
+
+    <div class="qty-selector-box">
+      <label for="customQtyInput">How many would you like?</label>
+      <div class="qty-stepper-row">
+        <button type="button" class="stepper-btn" (click)="decrementModalQty()">−</button>
+        <input
+          id="customQtyInput"
+          type="number"
+          min="1"
+          [max]="getAvailableStock(selectedProduct) ?? null"
+          class="qty-number-input"
+          [ngModel]="modalQuantity"
+          (ngModelChange)="onModalQtyInput($event)"
+        />
+        <button
+          type="button"
+          class="stepper-btn"
+          [disabled]="getAvailableStock(selectedProduct) !== null && modalQuantity >= getAvailableStock(selectedProduct)!"
+          (click)="incrementModalQty()">
+          +
+        </button>
+      </div>
+
+      <div class="quick-qty-pills">
+        <button
+          type="button"
+          class="quick-pill"
+          [class.selected]="modalQuantity === 1"
+          [disabled]="getAvailableStock(selectedProduct) !== null && 1 > getAvailableStock(selectedProduct)!"
+          (click)="onModalQtyInput(1)">
+          1
+        </button>
+        <button
+          type="button"
+          class="quick-pill"
+          [class.selected]="modalQuantity === 2"
+          [disabled]="getAvailableStock(selectedProduct) !== null && 2 > getAvailableStock(selectedProduct)!"
+          (click)="onModalQtyInput(2)">
+          2
+        </button>
+        <button
+          type="button"
+          class="quick-pill"
+          [class.selected]="modalQuantity === 5"
+          [disabled]="getAvailableStock(selectedProduct) !== null && 5 > getAvailableStock(selectedProduct)!"
+          (click)="onModalQtyInput(5)">
+          5
+        </button>
+        <button
+          type="button"
+          class="quick-pill"
+          [class.selected]="modalQuantity === 10"
+          [disabled]="getAvailableStock(selectedProduct) !== null && 10 > getAvailableStock(selectedProduct)!"
+          (click)="onModalQtyInput(10)">
+          10
+        </button>
+      </div>
+    </div>
+
+    <div class="qty-modal-summary">
+      <span>Subtotal:</span>
+      <strong>₱{{ getModalSubtotal() }}</strong>
+    </div>
+
+    <div class="qty-modal-actions">
+      <button type="button" class="btn-cancel-modal" (click)="closeAddModal()">Cancel</button>
+      <button type="button" class="btn-confirm-add" (click)="confirmAddToCart()">
+        Add {{ modalQuantity }} to Order
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- =========================================
+     MOBILE ORDER / CART POP-UP MODAL
+     ========================================= -->
+<div class="modal-backdrop" *ngIf="showMobileCartModal" (click)="closeMobileCartModal()">
+  <div class="mobile-cart-modal" (click)="$event.stopPropagation()">
+    <div class="mobile-cart-modal-header">
+      <h3>🛒 Your Order ({{ getTotalItemCount() }})</h3>
+      <button type="button" class="modal-close-x" (click)="closeMobileCartModal()">✕</button>
+    </div>
+
+    <div *ngIf="cart.length === 0" class="empty-cart">
+      <p>Your tray is empty.</p>
+      <small>Tap "+ Add" on any item to get started.</small>
+    </div>
+
+    <ul *ngIf="cart.length > 0" class="cart-list mobile-modal-list">
+      <li *ngFor="let item of cart" class="cart-item">
+        <div class="cart-item-top">
+          <span class="cart-item-name">{{ item.name }}</span>
+          <button
+            type="button"
+            class="delete-item-btn"
+            (click)="removeFromCart(item)">
+            🗑️ Delete
+          </button>
+        </div>
+        <div class="cart-item-bottom">
+          <div class="qty-controls">
+            <button type="button" class="qty-btn" (click)="decreaseQuantity(item)">−</button>
+            <input
+              type="number"
+              min="1"
+              [max]="getAvailableStock(item) ?? null"
+              class="qty-input-sm"
+              [ngModel]="item.quantity"
+              (ngModelChange)="updateCartQuantity(item, $event)"
+            />
+            <button
+              type="button"
+              class="qty-btn"
+              [disabled]="getAvailableStock(item) !== null && item.quantity >= getAvailableStock(item)!"
+              (click)="increaseQuantity(item)">
+              +
+            </button>
+          </div>
+          <strong class="cart-item-subtotal">₱{{ item.price * item.quantity }}</strong>
+        </div>
+      </li>
+    </ul>
+
+    <!-- Loyalty Stamp Card inside Mobile Cart Modal -->
+    <div
+      *ngIf="isLoggedIn && cart.length > 0"
+      class="loyalty-card-box"
+      style="margin: 12px 0; padding: 12px; border-radius: 10px; background: #fff7ed; border: 1px solid #fed7aa;">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+        <strong style="font-size: 0.85rem; color: #9a3412;">🏅 Loyalty Stamp Card</strong>
+        <span style="font-size: 0.78rem; font-weight: 700; color: #c2410c;">
+          {{ loyalty.stamps }} / {{ loyalty.goal }} Dates
+        </span>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin: 8px 0;">
+        <span
+          *ngFor="let filled of stampSlots"
+          style="height: 8px; border-radius: 999px;"
+          [style.background]="filled ? '#f97316' : '#fed7aa'">
+        </span>
+      </div>
+
+      <p style="margin: 0; font-size: 0.76rem; color: #7c2d12; line-height: 1.35;">
+        {{ loyaltyNotice }}
+      </p>
+
+      <div *ngIf="loyalty.rewardUnlocked" style="margin-top: 8px;">
+        <label style="display: flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 600; color: #18181b;">
+          <input type="checkbox" [(ngModel)]="applyRewardToOrder" />
+          Redeem 10-Date Loyalty Reward
+        </label>
+
+        <select
+          *ngIf="applyRewardToOrder"
+          [(ngModel)]="loyalty.selectedReward"
+          style="margin-top: 6px; width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid #fdba74; font-size: 0.8rem; background: #ffffff;">
+          <option value="FREE_DRINK">Free Drink (1 item from Drinks)</option>
+          <option value="FREE_FRIES">Free Fries (1 item from Fries & Sides)</option>
+          <option value="DISCOUNT_15">15% Loyalty Discount</option>
+        </select>
+      </div>
+    </div>
+
+    <div
+      *ngIf="cart.length > 0 && getLoyaltyDiscountAmount() > 0"
+      style="display: flex; justify-content: space-between; font-size: 0.85rem; color: #15803d; margin-bottom: 6px;">
+      <span>Loyalty Reward ({{ getRewardLabel(loyalty.selectedReward) }}):</span>
+      <strong>-₱{{ getLoyaltyDiscountAmount() }}</strong>
+    </div>
+
+    <div *ngIf="cart.length > 0" class="cart-total">
+      <span>Total:</span>
+      <strong>₱{{ getCartTotal() }}</strong>
+    </div>
+
+    <div class="qty-modal-actions" *ngIf="cart.length > 0">
+      <button type="button" class="btn-cancel-modal" (click)="clearCart()">Delete All</button>
+      <button type="button" class="btn-confirm-add" (click)="proceedToQrPass()">Proceed to QR Pass</button>
+    </div>
+  </div>
+</div>
+
+<!-- =========================================
+     PAYMENT METHOD POP-UP MODAL (ONLINE & CASH)
+     ========================================= -->
+<div class="modal-backdrop" *ngIf="showPaymentModal" (click)="closePaymentModal()">
+  <div class="payment-modal" (click)="$event.stopPropagation()">
+    <button type="button" class="modal-close-x" (click)="closePaymentModal()" aria-label="Close payment modal">✕</button>
+
+    <div class="payment-header">
+      <span class="qr-badge">DINING & PAYMENT OPTION</span>
+      <h3>Total: <span class="orange-text">₱{{ getCartTotal() }}</span></h3>
+      <p>Choose dine-in or take-out, then select how you want to pay.</p>
+    </div>
+
+    <!-- Dining Option Selector -->
+    <div class="dining-option-section">
+      <span class="dining-option-label">Dining Option</span>
+      <div class="dining-options-grid">
+        <button
+          type="button"
+          class="payment-option-card"
+          [class.selected]="selectedDiningOption === 'dine-in'"
+          (click)="selectDiningOption('dine-in')">
+          <strong> Dine-In</strong>
+          <small>Eat in the dining area</small>
+        </button>
+
+        <button
+          type="button"
+          class="payment-option-card"
+          [class.selected]="selectedDiningOption === 'take-out'"
+          (click)="selectDiningOption('take-out')">
+          <strong> Take-Out</strong>
+          <small>Packaged for pickup</small>
+        </button>
+      </div>
+    </div>
+
+    <!-- Payment Options Section -->
+    <div class="dining-option-section">
+      <span class="dining-option-label">Payment Options</span>
+      <div class="payment-options-grid">
+        <button
+          type="button"
+          class="payment-option-card"
+          [class.selected]="selectedPaymentMethod === 'gcash'"
+          (click)="selectPaymentMethod('gcash')">
+          <strong> GCash</strong>
+          <small>Instant • Starts cooking now</small>
+        </button>
+
+        <button
+          type="button"
+          class="payment-option-card"
+          [class.selected]="selectedPaymentMethod === 'maya'"
+          (click)="selectPaymentMethod('maya')">
+          <strong> Maya</strong>
+          <small>Instant • Starts cooking now</small>
+        </button>
+
+        <button
+          type="button"
+          class="payment-option-card"
+          [class.selected]="selectedPaymentMethod === 'card'"
+          (click)="selectPaymentMethod('card')">
+          <strong> Debit / Credit</strong>
+          <small>Instant • Starts cooking now</small>
+        </button>
+
+        <button
+          type="button"
+          class="payment-option-card"
+          [class.selected]="selectedPaymentMethod === 'cash'"
+          (click)="selectPaymentMethod('cash')">
+          <strong> Cash</strong>
+          <small>Pay at the counter</small>
+        </button>
+      </div>
+    </div>
+
+    <!-- Online Payment Info -->
+    <div class="payment-detail-box" *ngIf="isOnlineMethod(selectedPaymentMethod)">
+      <div class="status-note cooking">
+        ⚡ <strong>Immediate Kitchen Processing:</strong> Once paid online, the restaurant starts cooking right away.
+      </div>
+    </div>
+
+    <!-- Cash Payment Info -->
+    <div class="payment-detail-box" *ngIf="selectedPaymentMethod === 'cash'">
+      <div class="status-note cash">
+         <strong>Pay at Counter:</strong> Save your QR Pass & Queue Number and present it at the counter to pay in cash.
+      </div>
+    </div>
+
+    <p class="payment-error-text" *ngIf="paymentError">{{ paymentError }}</p>
+
+    <div class="qty-modal-actions">
+      <button type="button" class="btn-cancel-modal" (click)="closePaymentModal()" [disabled]="processingPayment">
+        Back
+      </button>
+      <button
+        type="button"
+        class="btn-confirm-add"
+        (click)="confirmPaymentAndGeneratePass()"
+        [disabled]="processingPayment">
+        {{ selectedPaymentMethod === 'cash' ? 'Confirm Cash & Get QR' : 'Pay Online & Get QR' }}
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- =========================================
+     MISSING DINING / PAYMENT OPTION ALERT POP-UP
+     ========================================= -->
+<div class="modal-backdrop" *ngIf="showSelectionAlertModal" (click)="closeSelectionAlertModal()" style="z-index: 1100;">
+  <div class="custom-modal" (click)="$event.stopPropagation()" style="background: white; padding: 26px; border-radius: 16px; width: 90%; max-width: 390px; box-shadow: 0 14px 30px rgba(0, 0, 0, 0.25); text-align: center; border-top: 5px solid #f97316;">
+    <h3 style="margin-top: 0; color: #18181b; font-size: 1.2rem; font-weight: 800;">Selection Required</h3>
+    <p style="color: #52525b; font-size: 0.92rem; margin: 10px 0 20px 0; line-height: 1.5;">{{ selectionAlertMessage }}</p>
+    <button
+      type="button"
+      class="btn-confirm-add"
+      style="width: 100%; padding: 11px 16px; border-radius: 10px;"
+      (click)="closeSelectionAlertModal()">
+      OK, Got It
+    </button>
+  </div>
+</div>
+
+<!-- =========================================
+     FIXED QR PASS POP-UP MODAL (NO REGENERATE)
+     ========================================= -->
+<div class="modal-backdrop" *ngIf="showQrPassModal && generatedPass" (click)="closeQrPassModal()">
+  <div class="qr-pass-modal" (click)="$event.stopPropagation()">
+    <button type="button" class="modal-close-x" (click)="closeQrPassModal()" aria-label="Close QR Pass">✕</button>
+
+    <div class="qr-pass-header">
+      <span class="qr-badge">QR PRE-ORDER PASS</span>
+      <h3>MR HUNGRY <span class="orange-text">KITCHEN</span></h3>
+      <p>Save this pass to your device and show it at the counter.</p>
+    </div>
+
+    <!-- Order Status Banner -->
+    <div
+      class="order-workflow-banner"
+      [class.is-paid]="generatedPass.paymentStatus === 'PAID'"
+      [class.is-unpaid]="generatedPass.paymentStatus === 'UNPAID'">
+      <strong>{{ generatedPass.orderStatus }} • {{ getDiningOptionLabel(generatedPass.diningOption) }}</strong>
+      <small *ngIf="generatedPass.paymentStatus === 'PAID'">
+        Paid via {{ generatedPass.paymentMethod.toUpperCase() }} • Kitchen is cooking now.
+      </small>
+      <small *ngIf="generatedPass.paymentStatus === 'UNPAID'">
+        Cash selected • Please settle ₱{{ generatedPass.total }} at the counter.
+      </small>
+    </div>
+
+    <!-- Fixed Order & Queue Number Box -->
+    <div class="generated-number-card">
+      <div class="number-row">
+        <div>
+          <small>ORDER PASS NUMBER</small>
+          <strong class="pass-code-text">{{ generatedPass.passCode }}</strong>
+        </div>
+        <div class="queue-pill-box">
+          <small>QUEUE #</small>
+          <strong>{{ generatedPass.queueNumber }}</strong>
+        </div>
+      </div>
+
+      <div class="number-actions-row">
+        <button type="button" class="save-pass-btn" (click)="saveQrPassToDevice()">
+           Save QR to Device
+        </button>
+        <button type="button" class="copy-number-btn" (click)="copyPassNumber()">
+          {{ copiedPassCode ? '✓ Copied!' : ' Copy #' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- QR Code Display -->
+    <div class="qr-code-box">
+      <img [src]="generatedPass.qrDataUrl" alt="Generated Order QR Code" class="qr-code-img" />
+      <small>
+        Customer: <strong>{{ generatedPass.customerName }}</strong> •
+        <strong>{{ getDiningOptionLabel(generatedPass.diningOption) }}</strong> •
+        {{ generatedPass.createdAt }}
+      </small>
+    </div>
+
+    <!-- Order Items Summary -->
+    <div class="qr-items-summary">
+      <div class="qr-item-line" *ngFor="let line of generatedPass.items">
+        <span>{{ line.name }} <strong>(x{{ line.quantity }})</strong></span>
+        <strong>₱{{ line.subtotal }}</strong>
+      </div>
+      <div *ngIf="generatedPass.discountAmount > 0" class="qr-item-line" style="color: #15803d;">
+        <span>Loyalty Reward</span>
+        <strong>-₱{{ generatedPass.discountAmount }}</strong>
+      </div>
+      <div class="qr-total-line">
+        <span>Total ({{ generatedPass.paymentStatus }}):</span>
+        <strong>₱{{ generatedPass.total }}</strong>
+      </div>
+    </div>
+
+    <div class="qty-modal-actions">
+      <button type="button" class="btn-cancel-modal" (click)="closeQrPassModal()">Close</button>
+      <button type="button" class="btn-confirm-add" (click)="completeOrderAndGoToPasses()">
+        Done & Order History
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Authentication Alert Modal Popup Template -->
+<div class="modal-backdrop" *ngIf="showLoginModal" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 1000;">
+  <div class="modal-content card" style="background: white; padding: 25px; border-radius: 16px; width: 90%; max-width: 400px; text-align: center; box-shadow: 0 10px 25px rgba(0,0,0,0.2);">
+    <h3 style="font-size: 1.25rem; font-weight: 800; margin-bottom: 10px; color: #18181b;">Sign In Required</h3>
+    <p style="color: #52525b; margin-bottom: 20px;">Please sign in or sign up first to start your pre-order.</p>
+    <div class="flex justify-center gap-4" style="display: flex; justify-content: center; gap: 10px;">
+      <a routerLink="/login" (click)="closeLoginModal()" class="btn-primary" style="padding: 10px 20px; background: #f97316; color: white; font-weight: 700; border-radius: 8px; text-decoration: none;">Sign In</a>
+      <button class="btn-secondary" (click)="closeLoginModal()" style="padding: 10px 20px; background: #f4f4f5; color: #18181b; font-weight: 600; border: none; border-radius: 8px; cursor: pointer;">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Logout Confirmation Pop-up Modal Template -->
+<div class="modal-backdrop" *ngIf="showLogoutConfirmModal" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 1000;">
+  <div class="custom-modal" style="background: white; padding: 28px; border-radius: 14px; width: 90%; max-width: 380px; box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2); text-align: center;">
+    <h3 style="margin-top: 0; color: #0f172a; font-size: 1.25rem; font-weight: 700;">Sign Out</h3>
+    <p style="color: #475569; font-size: 0.95rem; margin: 12px 0 20px 0; line-height: 1.5;">Are you sure you want to log out of your account?</p>
+    <div style="display: flex; gap: 10px; margin-top: 20px; justify-content: center;">
+      <button class="modal-btn" style="background: #e2e8f0; color: #334155; border: none; padding: 10px 20px; border-radius: 6px; font-weight: 600; cursor: pointer; width: 50%;" (click)="cancelLogout()">Cancel</button>
+      <button class="modal-btn" style="background: #f97316; color: white; border: none; padding: 10px 20px; border-radius: 6px; font-weight: 600; cursor: pointer; width: 50%;" (click)="confirmLogout()">Yes, Log Out</button>
+    </div>
+  </div>
+</div>
