@@ -6,7 +6,7 @@ import { Observable } from 'rxjs';
   providedIn: 'root'
 })
 export class ApiService {
-  private apiUrl = 'http://localhost:5000/api';
+  private apiUrl = 'https://mr-hungry-kitchen-api.malinayailyjea.workers.dev/api';
 
   constructor(private http: HttpClient) {}
 
@@ -29,7 +29,7 @@ export class ApiService {
   // MENU & CATALOG API
   // ==========================================
 
-  // Fetch all menu items from MySQL
+  // Fetch all menu items from D1
   getMenuItems(): Observable<any> {
     return this.http.get(`${this.apiUrl}/menu`);
   }
@@ -39,14 +39,14 @@ export class ApiService {
     return this.http.post(`${this.apiUrl}/pre-orders`, orderData);
   }
 
-  // Add a new menu item (accepts FormData containing image file and fields)
-  addMenuItem(itemData: FormData): Observable<any> {
+  // Add a new menu item (accepts FormData or JSON payload)
+  addMenuItem(itemData: FormData | Record<string, any>): Observable<any> {
     return this.http.post(`${this.apiUrl}/menu`, itemData);
   }
 
-  // Update an existing menu item by ID (accepts FormData)
-  updateMenuItem(id: number, itemData: FormData): Observable<any> {
-    return this.http.put(`${this.apiUrl}/menu/${id}`, itemData);
+  // Update an existing menu item by ID (accepts FormData or JSON payload)
+  updateMenuItem(id: number | string, itemData: FormData | Record<string, any>): Observable<any> {
+    return this.http.put(`${this.apiUrl}/menu/${encodeURIComponent(String(id))}`, itemData);
   }
 
   // Update stock count for a menu item by ID
@@ -54,16 +54,16 @@ export class ApiService {
     return this.http.patch(`${this.apiUrl}/menu/${encodeURIComponent(String(id))}/stock`, { stock });
   }
 
-  // Delete an existing menu item by ID from MySQL
-  deleteMenuItem(id: number): Observable<any> {
-    return this.http.delete(`${this.apiUrl}/menu/${id}`);
+  // Delete an existing menu item by ID from D1
+  deleteMenuItem(id: number | string): Observable<any> {
+    return this.http.delete(`${this.apiUrl}/menu/${encodeURIComponent(String(id))}`);
   }
 
   // ==========================================
   // XENDIT PAYMENT API
   // ==========================================
 
-  // Create a Xendit Invoice via Express backend (customer or counter order)
+  // Create a Xendit Invoice via backend (customer or counter order)
   createXenditInvoice(payload: {
     passCode?: string;
     externalId?: string;
@@ -94,7 +94,7 @@ export class ApiService {
     });
   }
 
-  // Verify Xendit Invoice payment status and sync order status in MySQL
+  // Verify Xendit Invoice payment status and sync order status in D1
   checkXenditInvoice(invoiceId: string): Observable<any> {
     return this.http.get(`${this.apiUrl}/payments/xendit/invoice/${encodeURIComponent(invoiceId)}`);
   }
@@ -103,7 +103,7 @@ export class ApiService {
   // ORDERS & QR PASS API
   // ==========================================
 
-  // Save a customer or counter order / QR pass to MySQL
+  // Save a customer or counter order / QR pass to D1
   createOrder(orderPayload: any): Observable<any> {
     return this.http.post(`${this.apiUrl}/orders`, orderPayload);
   }
@@ -167,29 +167,151 @@ export class ApiService {
     return this.http.get(`${this.apiUrl}/orders`, { params: httpParams });
   }
 
-  // Update payment status or order workflow status by passCode
+  // Update payment status, order workflow status, or edited/voided items by passCode
   updateOrderStatus(
     passCode: string,
     payload: {
       payment_status?: string;
       order_status?: string;
       estimated_pickup_minutes?: number;
+      items?: any[];
+      subtotal?: number;
+      total?: number;
+      customer_note?: string;
+      role?: string;
+      adminPassword?: string;
     }
   ): Observable<any> {
     return this.http.patch(`${this.apiUrl}/orders/${encodeURIComponent(passCode)}`, payload);
+  }
+
+  // Alias used by Kiosk partial-item voiding and order item updates
+  updateOrder(
+    passCode: string,
+    payload: {
+      payment_status?: string;
+      order_status?: string;
+      estimated_pickup_minutes?: number;
+      items?: any[];
+      subtotal?: number;
+      total?: number;
+      customer_note?: string;
+      role?: string;
+      adminPassword?: string;
+    }
+  ): Observable<any> {
+    return this.updateOrderStatus(passCode, payload);
+  }
+
+  // Cancel an order (direct for Admin, or with Admin password authorization for Staff)
+  cancelOrder(
+    passCode: string,
+    payload: {
+      role?: string;
+      adminPassword?: string;
+      reason?: string;
+    }
+  ): Observable<any> {
+    return this.http.post(`${this.apiUrl}/orders/${encodeURIComponent(passCode)}/cancel`, payload);
+  }
+
+  // Void one or multiple orders (direct for Admin, or with Admin password authorization for Staff)
+  voidOrders(
+    passCodes: string[],
+    payload: {
+      role?: string;
+      adminPassword?: string;
+      reason?: string;
+    }
+  ): Observable<any> {
+    return this.http.post(`${this.apiUrl}/orders/void`, {
+      passCodes,
+      ...payload
+    });
+  }
+
+  // Permanently delete an order (direct for Admin, or with Admin password authorization for Staff)
+  deleteOrder(
+    passCode: string,
+    payload: {
+      role?: string;
+      adminPassword?: string;
+    }
+  ): Observable<any> {
+    let params = new HttpParams();
+    if (payload?.role) {
+      params = params.set('role', payload.role);
+    }
+    if (payload?.adminPassword) {
+      params = params.set('adminPassword', payload.adminPassword);
+    }
+
+    return this.http.delete(`${this.apiUrl}/orders/${encodeURIComponent(passCode)}`, {
+      params,
+      body: payload
+    });
   }
 
   // ==========================================
   // USER & ROLE MANAGEMENT API (ADMIN)
   // ==========================================
 
-  // Fetch all users from MySQL for Admin dashboard
+  // Fetch all users from D1 for Admin dashboard
   getUsers(): Observable<any> {
     return this.http.get(`${this.apiUrl}/users`);
   }
 
-  // Update user role ('customer' | 'staff' | 'admin') in MySQL
+  // Update user role ('customer' | 'staff' | 'admin') in D1
   updateUserRole(userId: number | string, role: string): Observable<any> {
     return this.http.patch(`${this.apiUrl}/users/${encodeURIComponent(String(userId))}/role`, { role });
+  }
+
+  // Delete a user account by ID from D1
+  deleteUser(userId: number | string): Observable<any> {
+    return this.http.delete(`${this.apiUrl}/users/${encodeURIComponent(String(userId))}`);
+  }
+
+  // ==========================================
+  // ACTIVITY LOGS API (SYNCED WITH D1)
+  // ==========================================
+
+  // Fetch all activity logs from D1
+  getActivityLogs(): Observable<any> {
+    return this.http.get(`${this.apiUrl}/logs`);
+  }
+
+  // Save a new activity log entry to D1
+  addActivityLog(payload: {
+    category: string;
+    actor: string;
+    role: string;
+    action: string;
+    email?: string;
+    details?: string;
+  }): Observable<any> {
+    return this.http.post(`${this.apiUrl}/logs`, payload);
+  }
+
+  // Clear all activity logs in D1
+  clearActivityLogs(): Observable<any> {
+    return this.http.delete(`${this.apiUrl}/logs`);
+  }
+
+  // ==========================================
+  // LOYALTY POINTS API (SYNCED WITH D1)
+  // ==========================================
+
+  // Fetch all customer loyalty points from D1
+  getLoyaltyPoints(): Observable<any> {
+    return this.http.get(`${this.apiUrl}/loyalty`);
+  }
+
+  // Save or update a customer's loyalty points in D1
+  saveLoyaltyPoints(payload: {
+    customerId: number;
+    customerEmail: string;
+    points: number;
+  }): Observable<any> {
+    return this.http.post(`${this.apiUrl}/loyalty`, payload);
   }
 }

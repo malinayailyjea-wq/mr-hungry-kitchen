@@ -6,7 +6,30 @@ import { ApiService } from '../../services/api.service';
 
 export type UserRoleOption = 'admin' | 'staff' | 'customer';
 export type AccountFilterTab = 'admin' | 'staff' | 'customer' | 'all';
-export type AdminTabType = 'catalog' | 'inventory' | 'orders' | 'customers' | 'loyalty' | 'reports';
+export type AdminTabType =
+  | 'catalog'
+  | 'inventory'
+  | 'orders'
+  | 'customers'
+  | 'loyalty'
+  | 'reports'
+  | 'activity';
+
+export type ActivityLogCategory = 'admin_action' | 'staff_action' | 'new_customer' | 'security_silent';
+export type ActivityLogFilter = 'all' | 'admin_action' | 'staff_action' | 'new_customer' | 'security_silent';
+
+export interface ActivityLogEntry {
+  id: string;
+  timestamp: string;
+  category: ActivityLogCategory;
+  actor: string;
+  actorRole: string;
+  action: string;
+  email: string;
+  targetMasked: string;
+  details: string;
+  silentOnly?: boolean;
+}
 
 export interface SimpleLoyaltyReward {
   id: string;
@@ -66,6 +89,8 @@ export interface RevenueChartPoint {
 }
 
 const LOYALTY_CONFIG_STORAGE_KEY = 'mrHungryLoyaltySimpleConfig';
+const ACTIVITY_LOG_STORAGE_KEY = 'mrHungryAdminActivityLogs';
+const SEEN_CUSTOMERS_STORAGE_KEY = 'mrHungryKnownCustomers';
 const SYNC_CHANNEL_NAME = 'mr_hungry_sync';
 
 @Component({
@@ -79,14 +104,16 @@ export class AdminDashboard implements OnInit, OnDestroy {
   isLoading: boolean = true;
   activeTab: AdminTabType = 'catalog';
   isAdminUser: boolean = false;
+  isMainAdmin: boolean = false;
   currentUser: any = null;
 
-  // Cross-tab & Admin/Staff sync channel
+  targetColumnLabel: string = 'Email';
+
   private syncChannel: BroadcastChannel | null = null;
   private pollTimer: any = null;
 
   loadingMessages: string[] = [
-    'Synchronizing MySQL catalog & pricing...',
+    'Synchronizing D1 catalog & pricing...',
     'Checking real-time inventory levels...',
     'Loading active customer orders & QR passes...',
     'Preparing Master Admin workspace...'
@@ -103,9 +130,45 @@ export class AdminDashboard implements OnInit, OnDestroy {
     'desserts'
   ];
 
+  // Tab Search & Filter States
+  catalogSearchQuery: string = '';
   selectedFilterCategory: string = 'ALL';
+  inventorySearchQuery: string = '';
+  ordersSearchQuery: string = '';
   selectedCompletedMonthFilter: string = 'ALL';
+  accountsSearchQuery: string = '';
   selectedAccountFilter: AccountFilterTab = 'admin';
+  activitySearchQuery: string = '';
+
+  activityLogs: ActivityLogEntry[] = [];
+  selectedActivityFilter: ActivityLogFilter = 'all';
+  showSilentSecurityLogs: boolean = false;
+  private knownCustomerEmails: Set<string> = new Set<string>();
+  private d1LoyaltyMap: Map<string, number> = new Map<string, number>();
+
+  userToDelete: any = null;
+  showDeleteAccountModal: boolean = false;
+
+  // Cancel Order Modal state (Admin)
+  orderToCancel: any = null;
+  showCancelOrderModal: boolean = false;
+  cancelOrderReason: string = '';
+  cancellingOrder: boolean = false;
+
+  // Void Order / Item-Level Void Modal state (Admin)
+  orderToVoid: any = null;
+  showVoidOrderModal: boolean = false;
+  voidDraftItems: { id?: any; name: string; price: number; originalQty: number; remainingQty: number; note: string }[] = [];
+  voidOrderReason: string = '';
+  voidingOrder: boolean = false;
+
+  // Edit Order Modal state (Admin)
+  orderToEdit: any = null;
+  showEditOrderModal: boolean = false;
+  editOrderItems: { id?: any; name: string; price: number; quantity: number; subtotal: number; note: string }[] = [];
+  editOrderCustomerNote: string = '';
+  editOrderNewItemId: number | null = null;
+  savingEditedOrder: boolean = false;
 
   menuItems: any[] = [];
   customers: any[] = [];
@@ -114,7 +177,6 @@ export class AdminDashboard implements OnInit, OnDestroy {
 
   restockAmounts: Record<number, number> = {};
 
-  // Simple Loyalty System State
   loyaltyConfig: SimpleLoyaltyConfig = this.getDefaultLoyaltyConfig();
   customerLoyaltyList: CustomerLoyaltyRecord[] = [];
   newRewardForm = {
@@ -131,16 +193,13 @@ export class AdminDashboard implements OnInit, OnDestroy {
   loyaltyRecordToDelete: CustomerLoyaltyRecord | null = null;
   showDeleteCustomerLoyaltyModal: boolean = false;
 
-  // Role modal state
   showRoleModal: boolean = false;
   selectedUserForRole: any = null;
   pendingRole: UserRoleOption = 'admin';
 
-  // Customer order history modal state
   selectedCustomerForHistory: any = null;
   customerOrders: any[] = [];
 
-  // Order receipt modal state
   selectedOrderReceipt: any = null;
 
   newItem: {
@@ -182,12 +241,35 @@ export class AdminDashboard implements OnInit, OnDestroy {
       try {
         const user = JSON.parse(sessionData);
         this.currentUser = user;
-        this.isAdminUser = String(user?.role || '').toLowerCase().trim() === 'admin';
+        const role = String(user?.role || '').toLowerCase().trim();
+        this.isAdminUser =
+          role === 'admin' ||
+          role === 'master_admin' ||
+          role === 'main_admin' ||
+          role === 'staff';
+        this.isMainAdmin =
+          Boolean(user?.isMainAdmin) ||
+          Boolean(user?.is_main_admin) ||
+          role === 'master_admin' ||
+          role === 'main_admin' ||
+          role === 'admin';
       } catch {
         this.currentUser = null;
         this.isAdminUser = false;
+        this.isMainAdmin = false;
       }
     }
+
+    this.loadKnownCustomers();
+    this.loadActivityLogs();
+
+    const currentCategory = this.getCurrentOperatorCategory();
+    this.recordActivityLog({
+      category: currentCategory,
+      action: 'Logged in',
+      email: this.currentUser?.email || this.currentUser?.name || 'Operator',
+      details: `Logged into ${currentCategory === 'staff_action' ? 'Staff' : 'Admin'} Dashboard`
+    });
 
     this.setupRealtimeSync();
     this.loadLoyaltyConfig();
@@ -204,6 +286,394 @@ export class AdminDashboard implements OnInit, OnDestroy {
       this.syncChannel.close();
       this.syncChannel = null;
     }
+  }
+
+  // ==========================================
+  // EMAIL CENSORING (CUSTOMERS ONLY)
+  // ==========================================
+  maskCustomerEmail(raw?: string | null): string {
+    const val = String(raw || '').trim();
+    if (!val) return '-';
+    const atIndex = val.indexOf('@');
+    if (atIndex === -1) return val;
+
+    const localPart = val.slice(0, atIndex);
+    const domainPart = val.slice(atIndex);
+    const visiblePrefix = localPart.slice(0, Math.min(2, localPart.length));
+    return `${visiblePrefix}****${domainPart}`;
+  }
+
+  displayUserEmail(user: any): string {
+    if (!user?.email) return '-';
+    const role = String(user.role || 'customer').toLowerCase().trim();
+    if (role === 'admin' || role === 'staff' || role === 'master_admin' || role === 'main_admin') {
+      return user.email;
+    }
+    return this.maskCustomerEmail(user.email);
+  }
+
+  private isStaffOrAdminEmail(email?: string | null): boolean {
+    const clean = String(email || '').trim().toLowerCase();
+    if (!clean) return false;
+    return this.customers.some(u => {
+      const r = String(u.role || 'customer').toLowerCase().trim();
+      return (r === 'admin' || r === 'staff') && String(u.email || '').trim().toLowerCase() === clean;
+    });
+  }
+
+  displayOrderEmail(email?: string | null): string {
+    const clean = String(email || '').trim();
+    if (!clean) return '-';
+    if (this.isStaffOrAdminEmail(clean)) {
+      return clean;
+    }
+    return this.maskCustomerEmail(clean);
+  }
+
+  // ==========================================
+  // ACTIVITY LOG (D1 SYNCED) & NEW-CUSTOMER TRACKING
+  // ==========================================
+  private getCurrentOperatorCategory(): 'admin_action' | 'staff_action' {
+    const role = String(this.currentUser?.role || '').toLowerCase().trim();
+    return role === 'staff' ? 'staff_action' : 'admin_action';
+  }
+
+  private getCurrentActorRoleLabel(): string {
+    const role = String(this.currentUser?.role || 'admin').toUpperCase().trim();
+    return role === 'STAFF' ? 'STAFF' : 'ADMIN';
+  }
+
+  private formatEmailField(raw?: string): string {
+    const val = String(raw || '').trim();
+    return val || '-';
+  }
+
+  private formatEmailForActivity(raw?: string, category?: ActivityLogCategory, actorRole?: string): string {
+    const val = this.formatEmailField(raw);
+    if (val === '-') return '-';
+
+    const roleUpper = String(actorRole || '').toUpperCase().trim();
+    const isCustomerTarget =
+      category === 'new_customer' ||
+      roleUpper === 'CUSTOMER';
+
+    if (isCustomerTarget && val.includes('@')) {
+      return this.maskCustomerEmail(val);
+    }
+    return val;
+  }
+
+  private normalizeActivityActionLabel(rawAction?: string): string {
+    const act = String(rawAction || 'Action').trim();
+    const lower = act.toLowerCase();
+    if (lower === 'session started') {
+      return 'Logged in';
+    }
+    if (lower === 'session ended' || lower === 'logged out') {
+      return 'Logged out';
+    }
+    return act;
+  }
+
+  private loadKnownCustomers(): void {
+    try {
+      const raw = localStorage.getItem(SEEN_CUSTOMERS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        this.knownCustomerEmails = new Set(
+          parsed.map((e: unknown) => String(e || '').trim().toLowerCase()).filter(Boolean)
+        );
+      }
+    } catch {
+      this.knownCustomerEmails = new Set<string>();
+    }
+  }
+
+  private persistKnownCustomers(): void {
+    try {
+      localStorage.setItem(
+        SEEN_CUSTOMERS_STORAGE_KEY,
+        JSON.stringify(Array.from(this.knownCustomerEmails))
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  recordNewCustomerIfNotSeen(
+    emailOrIdentifier?: string | null,
+    customerName?: string,
+    reason: 'new_account' | 'new_to_store' = 'new_to_store'
+  ): void {
+    const cleanKey = String(emailOrIdentifier || '').trim().toLowerCase();
+    if (!cleanKey) return;
+
+    if (this.knownCustomerEmails.has(cleanKey)) {
+      return;
+    }
+
+    this.knownCustomerEmails.add(cleanKey);
+    this.persistKnownCustomers();
+
+    const displayName = String(customerName || cleanKey.split('@')[0] || 'Customer').trim();
+    const actionLabel =
+      reason === 'new_account' ? 'New Customer Account' : 'New Customer to Store';
+    const detailText =
+      reason === 'new_account'
+        ? `Created a new customer account (${displayName})`
+        : `New customer in store (${displayName})`;
+
+    this.recordActivityLog({
+      category: 'new_customer',
+      actor: displayName,
+      actorRole: 'CUSTOMER',
+      action: actionLabel,
+      email: this.maskCustomerEmail(cleanKey),
+      details: detailText
+    });
+  }
+
+  private syncNewCustomersFromUsers(): void {
+    let addedAny = false;
+
+    for (const u of this.customers) {
+      const role = String(u.role || 'customer').toLowerCase().trim();
+      const email = String(u.email || '').trim().toLowerCase();
+      if (role === 'customer' && email && !this.knownCustomerEmails.has(email)) {
+        this.knownCustomerEmails.add(email);
+        addedAny = true;
+
+        const name = u.name || email.split('@')[0] || 'Customer';
+        this.recordActivityLog({
+          category: 'new_customer',
+          actor: name,
+          actorRole: 'CUSTOMER',
+          action: 'New Customer Account',
+          email: this.maskCustomerEmail(email),
+          details: `Created a new customer account (${name})`
+        });
+      }
+    }
+
+    if (addedAny) {
+      this.persistKnownCustomers();
+    }
+  }
+
+  private syncNewCustomersFromOrders(): void {
+    let addedAny = false;
+
+    for (const ord of this.orders) {
+      const email = String(ord.customerEmail || '').trim().toLowerCase();
+      if (email && !this.knownCustomerEmails.has(email)) {
+        this.knownCustomerEmails.add(email);
+        addedAny = true;
+
+        const name = ord.customer || email.split('@')[0] || 'Customer';
+        this.recordActivityLog({
+          category: 'new_customer',
+          actor: name,
+          actorRole: 'CUSTOMER',
+          action: 'New Customer to Store',
+          email: this.maskCustomerEmail(email),
+          details: `New customer in store (${name})`
+        });
+      }
+    }
+
+    if (addedAny) {
+      this.persistKnownCustomers();
+    }
+  }
+
+  private mapRawLogEntries(parsed: any[]): ActivityLogEntry[] {
+    return parsed
+      .filter((entry: any) => {
+        const cat = String(entry?.category || '');
+        const act = String(entry?.action || '').toLowerCase();
+        if (cat === 'customer_milestone') return false;
+        if (act.includes('order placed') || act.includes('customer order')) return false;
+        return true;
+      })
+      .map((entry: any) => {
+        const actorRole = entry.role || entry.actorRole || 'ADMIN';
+        const migratedCategory: ActivityLogCategory =
+          entry.category === 'staff_admin'
+            ? String(actorRole).toUpperCase() === 'STAFF'
+              ? 'staff_action'
+              : 'admin_action'
+            : entry.category || 'admin_action';
+
+        const rawEmail = entry.email || entry.targetMasked;
+        const emailVal = this.formatEmailForActivity(rawEmail, migratedCategory, actorRole);
+        const normalizedAction = this.normalizeActivityActionLabel(entry.action);
+
+        let formattedTime = entry.timestamp || entry.created_at || new Date().toLocaleString();
+        if (entry.created_at && !entry.timestamp) {
+          const dt = new Date(entry.created_at);
+          if (!isNaN(dt.getTime())) {
+            formattedTime = dt.toLocaleString();
+          }
+        }
+
+        return {
+          id: entry.id || `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: formattedTime,
+          category: migratedCategory,
+          actor: entry.actor || 'Admin',
+          actorRole,
+          action: normalizedAction,
+          email: emailVal,
+          targetMasked: emailVal,
+          details: entry.details || '',
+          silentOnly: Boolean(entry.silentOnly) || migratedCategory === 'security_silent'
+        };
+      });
+  }
+
+  loadActivityLogs(): void {
+    this.apiService.getActivityLogs().subscribe({
+      next: (rows: any) => {
+        const list = Array.isArray(rows) ? rows : [];
+        this.activityLogs = this.mapRawLogEntries(list);
+        this.persistActivityLogsLocalBackup();
+        this.cdr.markForCheck();
+        this.cdr.detectChanges();
+      },
+      error: () => {
+        try {
+          const raw = localStorage.getItem(ACTIVITY_LOG_STORAGE_KEY);
+          const parsed = raw ? JSON.parse(raw) : [];
+          this.activityLogs = Array.isArray(parsed) ? this.mapRawLogEntries(parsed) : [];
+        } catch {
+          this.activityLogs = [];
+        }
+        this.cdr.markForCheck();
+        this.cdr.detectChanges();
+      }
+    });
+  }
+
+  private persistActivityLogsLocalBackup(): void {
+    try {
+      localStorage.setItem(ACTIVITY_LOG_STORAGE_KEY, JSON.stringify(this.activityLogs.slice(0, 300)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  recordActivityLog(entry: {
+    category: ActivityLogCategory;
+    action: string;
+    email?: string;
+    targetMasked?: string;
+    details: string;
+    actor?: string;
+    actorRole?: string;
+    silentOnly?: boolean;
+  }): void {
+    const normalizedActionLabel = this.normalizeActivityActionLabel(entry.action);
+    const normalizedAction = normalizedActionLabel.toLowerCase();
+    if (
+      normalizedAction.includes('order placed') ||
+      normalizedAction.includes('customer order') ||
+      (entry.category === 'new_customer' &&
+        (normalizedAction.includes('login') ||
+          normalizedAction.includes('log in') ||
+          normalizedAction.includes('logout') ||
+          normalizedAction.includes('log out') ||
+          normalizedAction.includes('sign in') ||
+          normalizedAction.includes('sign out')))
+    ) {
+      return;
+    }
+
+    const actorName = entry.actor || this.currentUser?.name || this.currentUser?.username || 'Admin';
+    const actorRole = entry.actorRole || this.getCurrentActorRoleLabel();
+    const emailValue = this.formatEmailForActivity(
+      entry.email ?? entry.targetMasked,
+      entry.category,
+      actorRole
+    );
+
+    const optimisticLog: ActivityLogEntry = {
+      id: `act-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+      timestamp: new Date().toLocaleString(),
+      category: entry.category,
+      actor: actorName,
+      actorRole,
+      action: normalizedActionLabel,
+      email: emailValue,
+      targetMasked: emailValue,
+      details: entry.details,
+      silentOnly: Boolean(entry.silentOnly) || entry.category === 'security_silent'
+    };
+
+    this.activityLogs = [optimisticLog, ...this.activityLogs];
+    this.persistActivityLogsLocalBackup();
+    this.cdr.markForCheck();
+
+    this.apiService
+      .addActivityLog({
+        category: entry.category,
+        actor: actorName,
+        role: actorRole,
+        action: normalizedActionLabel,
+        email: emailValue,
+        details: entry.details
+      })
+      .subscribe({
+        next: (saved: any) => {
+          if (saved?.id) {
+            optimisticLog.id = saved.id;
+          }
+        },
+        error: (err) => {
+          console.error('Failed to sync activity log to D1:', err);
+        }
+      });
+  }
+
+  get filteredActivityLogs(): ActivityLogEntry[] {
+    const q = this.activitySearchQuery.trim().toLowerCase();
+    return this.activityLogs.filter(log => {
+      if ((log.category as string) === 'customer_milestone') {
+        return false;
+      }
+      if (log.silentOnly && !this.showSilentSecurityLogs) {
+        return false;
+      }
+      const matchesTab =
+        this.selectedActivityFilter === 'all'
+          ? !log.silentOnly || this.showSilentSecurityLogs
+          : this.selectedActivityFilter === 'security_silent'
+            ? log.category === 'security_silent'
+            : log.category === this.selectedActivityFilter && !log.silentOnly;
+
+      if (!matchesTab) return false;
+      if (!q) return true;
+
+      return (
+        String(log.actor || '').toLowerCase().includes(q) ||
+        String(log.action || '').toLowerCase().includes(q) ||
+        String(log.email || '').toLowerCase().includes(q) ||
+        String(log.details || '').toLowerCase().includes(q) ||
+        String(log.timestamp || '').toLowerCase().includes(q)
+      );
+    });
+  }
+
+  clearActivityLogs(): void {
+    this.activityLogs = [];
+    localStorage.removeItem(ACTIVITY_LOG_STORAGE_KEY);
+    this.apiService.clearActivityLogs().subscribe({
+      next: () => {
+        this.showAlert('Activity log cleared across all devices.');
+      },
+      error: () => {
+        this.showAlert('Activity log cleared locally (check D1 connection).');
+      }
+    });
   }
 
   private setupRealtimeSync(): void {
@@ -225,6 +695,8 @@ export class AdminDashboard implements OnInit, OnDestroy {
         this.fetchOrders(false);
       } else if (this.activeTab === 'inventory' || this.activeTab === 'catalog') {
         this.fetchCatalog();
+      } else if (this.activeTab === 'activity') {
+        this.loadActivityLogs();
       }
     }, 8000);
   }
@@ -245,14 +717,21 @@ export class AdminDashboard implements OnInit, OnDestroy {
   }
 
   logout(): void {
+    this.recordActivityLog({
+      category: this.getCurrentOperatorCategory(),
+      action: 'Logged out',
+      email: this.currentUser?.email || this.currentUser?.name || 'Operator',
+      details: 'Signed out of dashboard'
+    });
     localStorage.removeItem('currentUser');
     this.currentUser = null;
     this.isAdminUser = false;
+    this.isMainAdmin = false;
     this.router.navigate(['/login']);
   }
 
   // ==========================================
-  // SEPARATED ACCOUNTS (ADMIN / STAFF / CUSTOMER)
+  // SEPARATED ACCOUNTS (ADMIN / STAFF / CUSTOMER) + SEARCH
   // ==========================================
   get adminAccounts(): any[] {
     return this.customers.filter(u => String(u.role || '').toLowerCase() === 'admin');
@@ -267,18 +746,94 @@ export class AdminDashboard implements OnInit, OnDestroy {
   }
 
   get filteredAccounts(): any[] {
-    if (this.selectedAccountFilter === 'admin') return this.adminAccounts;
-    if (this.selectedAccountFilter === 'staff') return this.staffAccounts;
-    if (this.selectedAccountFilter === 'customer') return this.customerAccounts;
-    return [
-      ...this.adminAccounts,
-      ...this.staffAccounts,
-      ...this.customerAccounts
-    ];
+    const baseList =
+      this.selectedAccountFilter === 'admin'
+        ? this.adminAccounts
+        : this.selectedAccountFilter === 'staff'
+          ? this.staffAccounts
+          : this.selectedAccountFilter === 'customer'
+            ? this.customerAccounts
+            : [...this.adminAccounts, ...this.staffAccounts, ...this.customerAccounts];
+
+    const q = this.accountsSearchQuery.trim().toLowerCase();
+    if (!q) return baseList;
+
+    return baseList.filter(u =>
+      String(u.name || '').toLowerCase().includes(q) ||
+      String(u.email || '').toLowerCase().includes(q) ||
+      String(u.role || '').toLowerCase().includes(q) ||
+      String(u.status || '').toLowerCase().includes(q)
+    );
+  }
+
+  promptDeleteAccount(user: any): void {
+    if (!this.isMainAdmin) {
+      this.showAlert('Only a main Admin can delete accounts.');
+      return;
+    }
+    if (!user) return;
+    this.userToDelete = user;
+    this.showDeleteAccountModal = true;
+    this.cdr.markForCheck();
+    this.cdr.detectChanges();
+  }
+
+  closeDeleteAccountModal(): void {
+    this.showDeleteAccountModal = false;
+    this.userToDelete = null;
+    this.cdr.markForCheck();
+    this.cdr.detectChanges();
+  }
+
+  confirmDeleteAccount(): void {
+    if (!this.isMainAdmin) {
+      this.closeDeleteAccountModal();
+      this.showAlert('Only a main Admin can delete accounts.');
+      return;
+    }
+    if (!this.userToDelete) return;
+
+    const target = this.userToDelete;
+    const targetRole = String(target.role || 'customer').toUpperCase();
+    const rawIdentifier = this.formatEmailField(target.email || target.name || target.id);
+    const logEmail =
+      targetRole === 'CUSTOMER' && rawIdentifier.includes('@')
+        ? this.maskCustomerEmail(rawIdentifier)
+        : rawIdentifier;
+
+    this.closeDeleteAccountModal();
+
+    this.apiService.deleteUser(target.id).subscribe({
+      next: () => {
+        this.customers = this.customers.filter(
+          u => String(u.id ?? u.email) !== String(target.id ?? target.email)
+        );
+
+        if (this.selectedCustomerForHistory && String(this.selectedCustomerForHistory.id) === String(target.id)) {
+          this.closeCustomerOrderHistory();
+        }
+
+        this.recordActivityLog({
+          category: this.getCurrentOperatorCategory(),
+          action: 'Account Deleted',
+          email: logEmail,
+          details: `Deleted ${targetRole} account (${logEmail})`
+        });
+
+        this.refreshCustomerLoyaltyRecords(false);
+        this.showAlert(`Account '${target.name || logEmail}' permanently deleted from database.`);
+        this.cdr.markForCheck();
+        this.cdr.detectChanges();
+      },
+      error: (err) => {
+        console.error('Failed to delete user from D1:', err);
+        this.showAlert(`Failed to delete '${target.name || logEmail}' from database.`);
+      }
+    });
   }
 
   // ==========================================
-  // SIMPLE LOYALTY CARD, DAILY ORDER POINTS & AUTO REWARDS
+  // LOYALTY CARD, DAILY ORDER POINTS & D1 SYNC
   // ==========================================
   private getDefaultLoyaltyConfig(): SimpleLoyaltyConfig {
     return {
@@ -337,7 +892,28 @@ export class AdminDashboard implements OnInit, OnDestroy {
     } catch {
       this.loyaltyConfig = this.getDefaultLoyaltyConfig();
     }
-    this.refreshCustomerLoyaltyRecords(true);
+    this.syncLoyaltyFromD1(true);
+  }
+
+  private syncLoyaltyFromD1(syncDailyOrders: boolean = false): void {
+    this.apiService.getLoyaltyPoints().subscribe({
+      next: (rows: any) => {
+        const list = Array.isArray(rows) ? rows : [];
+        this.d1LoyaltyMap.clear();
+        list.forEach((r: any) => {
+          if (r.customerId !== undefined && r.customerId !== null) {
+            this.d1LoyaltyMap.set(`id:${r.customerId}`, Number(r.points) || 0);
+          }
+          if (r.customerEmail) {
+            this.d1LoyaltyMap.set(`email:${String(r.customerEmail).toLowerCase().trim()}`, Number(r.points) || 0);
+          }
+        });
+        this.refreshCustomerLoyaltyRecords(syncDailyOrders);
+      },
+      error: () => {
+        this.refreshCustomerLoyaltyRecords(syncDailyOrders);
+      }
+    });
   }
 
   saveLoyaltyConfig(showToast: boolean = true): void {
@@ -471,7 +1047,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
 
     const todayKey = this.getTodayDateKey();
     const ptsPerOrder = Math.max(0, Number(this.loyaltyConfig.pointsPerOrder) || 0);
-    const todaysOrders = this.orders.filter(ord => ord.dateKey === todayKey);
+    const todaysOrders = this.orders.filter(ord => ord.dateKey === todayKey && !ord.isCancelled && !ord.isVoided);
 
     if (todaysOrders.length === 0) return;
 
@@ -509,7 +1085,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
         if (notifyOnNewOrderPoints) {
           awardedMessages.push(
             `${rec.customerName} ordered today (${todayKey}) and received +${addedPoints} pts & +${addedStamps} stamp` +
-            (rec.earnedReward ? ` -> unlocked "${rec.earnedReward}"!` : '!')
+              (rec.earnedReward ? ` -> unlocked "${rec.earnedReward}"!` : '!')
           );
         }
       }
@@ -546,15 +1122,32 @@ export class AdminDashboard implements OnInit, OnDestroy {
         parsed = {};
       }
 
+      const customerId = fallbackUser?.id ?? parsed.customerId ?? null;
+      const customerEmail = String(fallbackUser?.email || parsed.customerEmail || '').toLowerCase().trim();
+
+      let syncedPoints: number | undefined = undefined;
+      if (customerId !== null && this.d1LoyaltyMap.has(`id:${customerId}`)) {
+        syncedPoints = this.d1LoyaltyMap.get(`id:${customerId}`);
+      } else if (customerEmail && this.d1LoyaltyMap.has(`email:${customerEmail}`)) {
+        syncedPoints = this.d1LoyaltyMap.get(`email:${customerEmail}`);
+      }
+
       const stamps = Math.max(0, Number(parsed.stamps) || 0);
-      const points = Math.max(0, Number(parsed.points) ?? stamps * (this.loyaltyConfig.pointsPerOrder || 10));
+      const localPoints = Math.max(0, Number(parsed.points) ?? stamps * (this.loyaltyConfig.pointsPerOrder || 10));
+      const points = syncedPoints !== undefined ? syncedPoints : localPoints;
       const selectedReward = parsed.selectedReward || defaultReward;
+
+      const rawKeyName = key.replace('mrHungryLoyalty_', '');
+      const fallbackName =
+        fallbackUser?.name ||
+        fallbackUser?.username ||
+        (rawKeyName.includes('@') ? this.maskCustomerEmail(rawKeyName) : rawKeyName);
 
       const record: CustomerLoyaltyRecord = {
         storageKey: key,
-        customerId: fallbackUser?.id ?? parsed.customerId ?? null,
-        customerName: fallbackUser?.name || fallbackUser?.username || key.replace('mrHungryLoyalty_', ''),
-        customerEmail: fallbackUser?.email || parsed.customerEmail || '',
+        customerId,
+        customerName: fallbackName,
+        customerEmail,
         stamps,
         points,
         selectedReward,
@@ -570,7 +1163,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
       this.applyAutomaticRewardForPoints(record, false);
       record.points = record.editPoints;
       record.stamps = record.editStamps;
-      this.persistCustomerLoyaltyRecord(record);
+      this.persistCustomerLoyaltyRecord(record, false);
 
       recordsMap.set(key, record);
     };
@@ -599,10 +1192,11 @@ export class AdminDashboard implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
-  private persistCustomerLoyaltyRecord(rec: CustomerLoyaltyRecord): void {
+  private persistCustomerLoyaltyRecord(rec: CustomerLoyaltyRecord, pushToD1: boolean = true): void {
     const goal = Math.max(1, Number(this.loyaltyConfig.goalStamps) || 10);
     const qualified = this.getQualifiedReward(rec.points);
     const unlockedByStamps = (Number(rec.stamps) || 0) >= goal;
+    const cleanPoints = Math.max(0, Number(rec.points) || 0);
 
     localStorage.setItem(
       rec.storageKey,
@@ -610,7 +1204,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
         customerId: rec.customerId,
         customerEmail: rec.customerEmail,
         stamps: Math.max(0, Number(rec.stamps) || 0),
-        points: Math.max(0, Number(rec.points) || 0),
+        points: cleanPoints,
         goal,
         rewardUnlocked: Boolean(qualified || unlockedByStamps || rec.rewardUnlocked),
         earnedReward: qualified ? qualified.label : (rec.earnedReward || null),
@@ -619,6 +1213,21 @@ export class AdminDashboard implements OnInit, OnDestroy {
         lastOrderDateKey: rec.lastOrderDateKey || null
       })
     );
+
+    if (pushToD1 && rec.customerId !== null && rec.customerEmail) {
+      const numericId = Number(rec.customerId);
+      if (!Number.isNaN(numericId)) {
+        this.d1LoyaltyMap.set(`id:${numericId}`, cleanPoints);
+        this.d1LoyaltyMap.set(`email:${rec.customerEmail.toLowerCase().trim()}`, cleanPoints);
+        this.apiService
+          .saveLoyaltyPoints({
+            customerId: numericId,
+            customerEmail: rec.customerEmail,
+            points: cleanPoints
+          })
+          .subscribe({ error: () => {} });
+      }
+    }
   }
 
   saveCustomerLoyalty(rec: CustomerLoyaltyRecord): void {
@@ -637,7 +1246,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
       rec.earnedReward = null;
     }
 
-    this.persistCustomerLoyaltyRecord(rec);
+    this.persistCustomerLoyaltyRecord(rec, true);
     this.showAlert(
       qualified
         ? `Saved loyalty for ${rec.customerName}. Awarded "${qualified.label}" (${qualified.pointsCost} pts)!`
@@ -649,7 +1258,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
     rec.editPoints = Math.max(0, (Number(rec.editPoints) || 0) + deltaPoints);
     rec.points = rec.editPoints;
     this.applyAutomaticRewardForPoints(rec, true);
-    this.persistCustomerLoyaltyRecord(rec);
+    this.persistCustomerLoyaltyRecord(rec, true);
     this.cdr.markForCheck();
     this.cdr.detectChanges();
   }
@@ -657,7 +1266,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
   adjustCustomerStamps(rec: CustomerLoyaltyRecord, deltaStamps: number): void {
     rec.editStamps = Math.max(0, (Number(rec.editStamps) || 0) + deltaStamps);
     rec.stamps = rec.editStamps;
-    this.persistCustomerLoyaltyRecord(rec);
+    this.persistCustomerLoyaltyRecord(rec, true);
     this.cdr.markForCheck();
     this.cdr.detectChanges();
   }
@@ -681,7 +1290,19 @@ export class AdminDashboard implements OnInit, OnDestroy {
     const target = this.loyaltyRecordToDelete;
     this.closeDeleteCustomerLoyaltyModal();
     localStorage.removeItem(target.storageKey);
-    this.refreshCustomerLoyaltyRecords(true);
+    if (target.customerId !== null && target.customerEmail) {
+      const numericId = Number(target.customerId);
+      if (!Number.isNaN(numericId)) {
+        this.apiService
+          .saveLoyaltyPoints({
+            customerId: numericId,
+            customerEmail: target.customerEmail,
+            points: 0
+          })
+          .subscribe({ error: () => {} });
+      }
+    }
+    this.syncLoyaltyFromD1(true);
     this.showAlert(`Removed loyalty record for ${target.customerName}.`);
   }
 
@@ -689,7 +1310,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
   // REVENUE GRAPH DATA (BESIDE ACTIVE QUEUE IN REPORTS)
   // ==========================================
   get revenueChartPoints(): RevenueChartPoint[] {
-    const paidOrders = this.orders.filter(o => o.paymentStatus === 'PAID');
+    const paidOrders = this.orders.filter(o => o.paymentStatus === 'PAID' && !o.isCancelled && !o.isVoided);
     const byDate = new Map<string, { label: string; revenue: number; ordersCount: number; sortKey: string }>();
 
     paidOrders.forEach(ord => {
@@ -715,7 +1336,6 @@ export class AdminDashboard implements OnInit, OnDestroy {
     }));
   }
 
-  // Recent Order Passes Log grouped by date
   get groupedOrderPassLogs(): OrderPassLogDateGroup[] {
     const groupsMap = new Map<string, OrderPassLogDateGroup>();
 
@@ -737,7 +1357,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
       const grp = groupsMap.get(dateKey)!;
       grp.orders.push(ord);
       grp.orderCount += 1;
-      if (ord.paymentStatus === 'PAID') {
+      if (ord.paymentStatus === 'PAID' && !ord.isCancelled && !ord.isVoided) {
         grp.paidRevenue += Number(ord.total) || 0;
       }
     });
@@ -755,7 +1375,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
   }
 
   // ==========================================
-  // LOADING & CATALOG & DB-SYNCED STOCK/ORDERS
+  // LOADING, CATALOG, INVENTORY & ORDER SEARCH FILTERS
   // ==========================================
   startLoadingMessages(): void {
     let index = 0;
@@ -778,36 +1398,74 @@ export class AdminDashboard implements OnInit, OnDestroy {
   }
 
   get filteredMenuItems(): any[] {
-    if (this.selectedFilterCategory === 'ALL') {
-      return this.menuItems;
-    }
-    return this.menuItems.filter(item => item.category === this.selectedFilterCategory);
+    const q = this.catalogSearchQuery.trim().toLowerCase();
+    return this.menuItems.filter(item => {
+      const matchesCat =
+        this.selectedFilterCategory === 'ALL' || item.category === this.selectedFilterCategory;
+      const matchesQuery =
+        !q ||
+        String(item.name || '').toLowerCase().includes(q) ||
+        String(item.category || '').toLowerCase().includes(q) ||
+        String(item.description || '').toLowerCase().includes(q);
+      return matchesCat && matchesQuery;
+    });
+  }
+
+  get filteredInventoryItems(): any[] {
+    const q = this.inventorySearchQuery.trim().toLowerCase();
+    if (!q) return this.menuItems;
+    return this.menuItems.filter(item =>
+      String(item.name || '').toLowerCase().includes(q) ||
+      String(item.category || '').toLowerCase().includes(q)
+    );
+  }
+
+  private matchesOrderSearch(ord: any): boolean {
+    const q = this.ordersSearchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const itemNames = Array.isArray(ord.items)
+      ? ord.items.map((i: any) => `${i.name || ''} ${i.note || ''}`).join(' ').toLowerCase()
+      : '';
+    return (
+      String(ord.passCode || '').toLowerCase().includes(q) ||
+      String(ord.queueNumber || '').toLowerCase().includes(q) ||
+      String(ord.customer || '').toLowerCase().includes(q) ||
+      String(ord.customerEmail || '').toLowerCase().includes(q) ||
+      String(ord.customerNote || '').toLowerCase().includes(q) ||
+      String(ord.paymentMethod || '').toLowerCase().includes(q) ||
+      String(ord.orderStatus || '').toLowerCase().includes(q) ||
+      itemNames.includes(q)
+    );
   }
 
   get upcomingOrders(): any[] {
     return this.orders.filter(ord => {
-      const isCompleted =
-        String(ord.orderStatus || '').toLowerCase().includes('completed') ||
-        String(ord.orderStatus || '').toLowerCase().includes('claimed');
-      return !isCompleted && ord.paymentStatus !== 'PAID';
+      const statusLower = String(ord.orderStatus || '').toLowerCase();
+      const isCompleted = statusLower.includes('completed') || statusLower.includes('claimed');
+      const isCancelledOrVoided = statusLower.includes('cancel') || statusLower.includes('void');
+      return !isCompleted && !isCancelledOrVoided && ord.paymentStatus !== 'PAID' && this.matchesOrderSearch(ord);
     });
   }
 
   get pendingInProgressOrders(): any[] {
     return this.orders.filter(ord => {
-      const isCompleted =
-        String(ord.orderStatus || '').toLowerCase().includes('completed') ||
-        String(ord.orderStatus || '').toLowerCase().includes('claimed');
-      return !isCompleted && ord.paymentStatus === 'PAID';
+      const statusLower = String(ord.orderStatus || '').toLowerCase();
+      const isCompleted = statusLower.includes('completed') || statusLower.includes('claimed');
+      const isCancelledOrVoided = statusLower.includes('cancel') || statusLower.includes('void');
+      return !isCompleted && !isCancelledOrVoided && ord.paymentStatus === 'PAID' && this.matchesOrderSearch(ord);
     });
   }
 
   get allCompletedOrders(): any[] {
-    return this.orders.filter(
-      ord =>
-        String(ord.orderStatus || '').toLowerCase().includes('completed') ||
-        String(ord.orderStatus || '').toLowerCase().includes('claimed')
-    );
+    return this.orders.filter(ord => {
+      const statusLower = String(ord.orderStatus || '').toLowerCase();
+      const isArchived =
+        statusLower.includes('completed') ||
+        statusLower.includes('claimed') ||
+        statusLower.includes('cancel') ||
+        statusLower.includes('void');
+      return isArchived && this.matchesOrderSearch(ord);
+    });
   }
 
   get completedMonthTabs(): { key: string; label: string; count: number }[] {
@@ -836,7 +1494,9 @@ export class AdminDashboard implements OnInit, OnDestroy {
     filtered.forEach(ord => {
       const current = monthTotals.get(ord.monthKey) || { count: 0, revenue: 0 };
       current.count += 1;
-      current.revenue += Number(ord.total) || 0;
+      if (!ord.isCancelled && !ord.isVoided) {
+        current.revenue += Number(ord.total) || 0;
+      }
       monthTotals.set(ord.monthKey, current);
     });
 
@@ -859,7 +1519,9 @@ export class AdminDashboard implements OnInit, OnDestroy {
       const grp = groupsMap.get(ord.dateKey)!;
       grp.orders.push(ord);
       grp.completedCount += 1;
-      grp.dateRevenue += Number(ord.total) || 0;
+      if (!ord.isCancelled && !ord.isVoided) {
+        grp.dateRevenue += Number(ord.total) || 0;
+      }
     });
 
     return Array.from(groupsMap.values());
@@ -925,14 +1587,15 @@ export class AdminDashboard implements OnInit, OnDestroy {
     if (!Array.isArray(parsed)) return [];
     return parsed.map((item: any) => {
       const price = Number(item.price) || 0;
-      const quantity = Number(item.quantity) || 1;
+      const quantity = Number(item.quantity ?? item.qty) || 1;
       const subtotal = item.subtotal !== undefined ? Number(item.subtotal) : price * quantity;
       return {
         id: item.id,
         name: item.name || 'Menu Item',
         price,
         quantity,
-        subtotal
+        subtotal,
+        note: String(item.note || '').trim()
       };
     });
   }
@@ -943,6 +1606,13 @@ export class AdminDashboard implements OnInit, OnDestroy {
     const total = Number(ord.total) || computedItemsTotal;
     const discountAmount = Number(ord.discount_amount ?? ord.discountAmount) || 0;
     const subtotal = Number(ord.subtotal) || total + discountAmount;
+
+    const explicitNote = String(ord.customer_note ?? ord.customerNote ?? '').trim();
+    const derivedNote = items
+      .filter((i: any) => i.note)
+      .map((i: any) => `${i.name}: ${i.note}`)
+      .join(' | ');
+    const customerNote = explicitNote || derivedNote;
 
     const rawDate = ord.created_at ? new Date(ord.created_at) : (ord.createdAt ? new Date(ord.createdAt) : new Date());
     const validDate = !isNaN(rawDate.getTime()) ? rawDate : new Date();
@@ -960,6 +1630,11 @@ export class AdminDashboard implements OnInit, OnDestroy {
       ord.dining ||
       'Dine-In';
 
+    const orderStatus = ord.order_status || ord.orderStatus || ord.fulfillment || 'Awaiting Counter Payment';
+    const paymentStatus = String(ord.payment_status || ord.paymentStatus || 'UNPAID').toUpperCase();
+    const isCancelled = String(orderStatus).toLowerCase().includes('cancel');
+    const isVoided = String(orderStatus).toLowerCase().includes('void') || paymentStatus === 'VOIDED';
+
     return {
       id: ord.pass_code || ord.passCode || ord.id,
       passCode: ord.pass_code || ord.passCode || ord.id,
@@ -967,15 +1642,18 @@ export class AdminDashboard implements OnInit, OnDestroy {
       customerId: ord.customer_id ?? ord.customerId ?? null,
       customerEmail: ord.customer_email ?? ord.customerEmail ?? null,
       customer: ord.customer_name || ord.customerName || ord.customer || 'Walk-In Customer',
+      customerNote,
       dining: diningType,
       items,
       subtotal,
       discountAmount,
       total,
       paymentMethod: ord.payment_method || ord.paymentMethod || 'cash',
-      paymentStatus: String(ord.payment_status || ord.paymentStatus || 'UNPAID').toUpperCase(),
+      paymentStatus,
       paymentReference: ord.payment_reference || ord.paymentReference || null,
-      orderStatus: ord.order_status || ord.orderStatus || ord.fulfillment || 'Awaiting Counter Payment',
+      orderStatus,
+      isCancelled,
+      isVoided,
       rawDate: validDate,
       shortTime,
       monthKey,
@@ -987,11 +1665,12 @@ export class AdminDashboard implements OnInit, OnDestroy {
   }
 
   private updateSalesStats(): void {
-    const totalOrders = this.orders.length;
-    const totalRevenue = this.orders
+    const activeOrders = this.orders.filter(o => !o.isCancelled && !o.isVoided);
+    const totalOrders = activeOrders.length;
+    const totalRevenue = activeOrders
       .filter(o => o.paymentStatus === 'PAID')
       .reduce((sum, o) => sum + (Number(o.total) || 0), 0);
-    const pendingOrders = this.orders.filter(
+    const pendingOrders = activeOrders.filter(
       o => !String(o.orderStatus || '').toLowerCase().includes('completed') &&
            !String(o.orderStatus || '').toLowerCase().includes('claimed')
     ).length;
@@ -1009,6 +1688,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
         const list = Array.isArray(data) ? data : (data?.orders || data?.data || []);
         this.orders = list.map((ord: any) => this.normalizeOrder(ord));
         this.updateSalesStats();
+        this.syncNewCustomersFromOrders();
         this.applyDailyOrderPoints(false);
         if (this.selectedCustomerForHistory) {
           this.refreshCustomerOrdersList(this.selectedCustomerForHistory);
@@ -1023,6 +1703,7 @@ export class AdminDashboard implements OnInit, OnDestroy {
         const localPasses = JSON.parse(localStorage.getItem('mrHungryQrPasses') || '[]');
         this.orders = localPasses.map((p: any) => this.normalizeOrder(p));
         this.updateSalesStats();
+        this.syncNewCustomersFromOrders();
         this.applyDailyOrderPoints(false);
         if (this.selectedCustomerForHistory) {
           this.refreshCustomerOrdersList(this.selectedCustomerForHistory);
@@ -1047,27 +1728,472 @@ export class AdminDashboard implements OnInit, OnDestroy {
           role: String(u.role || 'customer').toLowerCase(),
           status: u.status || 'Active'
         }));
-        this.refreshCustomerLoyaltyRecords(true);
+        this.syncNewCustomersFromUsers();
+        this.syncLoyaltyFromD1(true);
         if (showToast) {
-          this.showAlert('Accounts refreshed from MySQL!');
+          this.showAlert('Accounts refreshed from D1!');
         }
         this.cdr.markForCheck();
         this.cdr.detectChanges();
       },
       error: (err) => {
-        console.error('Failed to fetch users from MySQL:', err);
+        console.error('Failed to fetch users from D1:', err);
         this.customers = [];
-        this.refreshCustomerLoyaltyRecords(true);
+        this.syncLoyaltyFromD1(true);
         this.cdr.markForCheck();
         this.cdr.detectChanges();
       }
     });
   }
 
+  // ==========================================
+  // ADMIN CANCEL ORDER FLOW
+  // ==========================================
+  promptCancelOrder(order: any, event?: Event): void {
+    if (event) {
+      event.stopPropagation();
+    }
+    if (!order) return;
+    this.orderToCancel = order;
+    this.cancelOrderReason = '';
+    this.showCancelOrderModal = true;
+    this.cdr.markForCheck();
+    this.cdr.detectChanges();
+  }
+
+  closeCancelOrderModal(): void {
+    this.showCancelOrderModal = false;
+    this.orderToCancel = null;
+    this.cancelOrderReason = '';
+    this.cancellingOrder = false;
+    this.cdr.markForCheck();
+    this.cdr.detectChanges();
+  }
+
+  confirmCancelOrder(): void {
+    if (!this.orderToCancel?.passCode || this.cancellingOrder) return;
+
+    const target = this.orderToCancel;
+    const reason = this.cancelOrderReason.trim();
+    const orderEmail = target.customerEmail
+      ? this.displayOrderEmail(target.customerEmail)
+      : target.passCode;
+
+    this.cancellingOrder = true;
+
+    this.apiService
+      .cancelOrder(target.passCode, {
+        role: 'admin',
+        reason
+      })
+      .subscribe({
+        next: (res: any) => {
+          const updatedStatus = res?.orderStatus || (reason ? `Cancelled (${reason})` : 'Cancelled by Admin');
+          target.orderStatus = updatedStatus;
+          target.isCancelled = true;
+
+          if (this.selectedOrderReceipt && this.selectedOrderReceipt.passCode === target.passCode) {
+            this.selectedOrderReceipt.orderStatus = updatedStatus;
+            this.selectedOrderReceipt.isCancelled = true;
+          }
+
+          this.recordActivityLog({
+            category: this.getCurrentOperatorCategory(),
+            action: 'Order Cancelled',
+            email: orderEmail,
+            details: `Cancelled order ${target.passCode}${reason ? ` (${reason})` : ''} & restored stock`
+          });
+
+          this.updateSalesStats();
+          this.fetchCatalog();
+          this.broadcastSync('ORDERS_UPDATED');
+          this.broadcastSync('STOCK_UPDATED');
+          this.closeCancelOrderModal();
+          this.showAlert(`Order ${target.passCode} has been cancelled and stock restored.`);
+        },
+        error: (err) => {
+          this.cancellingOrder = false;
+          const msg = err?.error?.message || 'Failed to cancel order in database.';
+          this.showAlert(msg);
+          this.cdr.markForCheck();
+          this.cdr.detectChanges();
+        }
+      });
+  }
+
+  // ==========================================
+  // ADMIN VOID ORDER & ITEM-LEVEL PARTIAL VOID FLOW
+  // ==========================================
+  promptVoidOrder(order: any, event?: Event): void {
+    if (event) {
+      event.stopPropagation();
+    }
+    if (!order) return;
+    this.orderToVoid = order;
+    this.voidDraftItems = Array.isArray(order.items)
+      ? order.items.map((line: any) => {
+          const qty = Math.max(1, Number(line.quantity ?? line.qty) || 1);
+          return {
+            id: line.id,
+            name: line.name || 'Menu Item',
+            price: Number(line.price) || 0,
+            originalQty: qty,
+            remainingQty: qty,
+            note: String(line.note || '')
+          };
+        })
+      : [];
+    this.voidOrderReason = '';
+    this.showVoidOrderModal = true;
+    this.cdr.markForCheck();
+    this.cdr.detectChanges();
+  }
+
+  closeVoidOrderModal(): void {
+    this.showVoidOrderModal = false;
+    this.orderToVoid = null;
+    this.voidDraftItems = [];
+    this.voidOrderReason = '';
+    this.voidingOrder = false;
+    this.cdr.markForCheck();
+    this.cdr.detectChanges();
+  }
+
+  adjustVoidItemQty(index: number, delta: number): void {
+    const line = this.voidDraftItems[index];
+    if (!line) return;
+    const nextQty = line.remainingQty + delta;
+    if (nextQty < 0 || nextQty > line.originalQty) return;
+    line.remainingQty = nextQty;
+  }
+
+  voidEntireItemLine(index: number): void {
+    const line = this.voidDraftItems[index];
+    if (!line) return;
+    line.remainingQty = 0;
+  }
+
+  restoreVoidItemLine(index: number): void {
+    const line = this.voidDraftItems[index];
+    if (!line) return;
+    line.remainingQty = line.originalQty;
+  }
+
+  markAllItemsForFullVoid(): void {
+    this.voidDraftItems.forEach(line => {
+      line.remainingQty = 0;
+    });
+  }
+
+  get hasVoidChanges(): boolean {
+    return this.voidDraftItems.some(line => line.remainingQty < line.originalQty);
+  }
+
+  get isFullVoidSelected(): boolean {
+    if (this.voidDraftItems.length === 0) return true;
+    return this.voidDraftItems.every(line => line.remainingQty === 0);
+  }
+
+  get voidedAmountPreview(): number {
+    return this.voidDraftItems.reduce((sum, line) => {
+      const voidedQty = Math.max(0, line.originalQty - line.remainingQty);
+      return sum + voidedQty * line.price;
+    }, 0);
+  }
+
+  get remainingOrderTotalPreview(): number {
+    if (!this.orderToVoid) return 0;
+    const remainingSubtotal = this.voidDraftItems.reduce(
+      (sum, line) => sum + line.remainingQty * line.price,
+      0
+    );
+    if (remainingSubtotal === 0) return 0;
+    const discount = Number(this.orderToVoid.discountAmount) || 0;
+    return Math.max(0, remainingSubtotal - discount);
+  }
+
+  confirmVoidOrder(): void {
+    if (!this.orderToVoid?.passCode || this.voidingOrder) return;
+
+    const target = this.orderToVoid;
+    const reason = this.voidOrderReason.trim();
+    const orderEmail = target.customerEmail
+      ? this.displayOrderEmail(target.customerEmail)
+      : target.passCode;
+
+    if (this.voidDraftItems.length > 0 && !this.isFullVoidSelected) {
+      if (!this.hasVoidChanges) {
+        this.showAlert('Reduce or remove at least one item quantity to void, or click "Void Entire Order".');
+        return;
+      }
+
+      const voidedSummary = this.voidDraftItems
+        .filter(line => line.remainingQty < line.originalQty)
+        .map(line => `${line.originalQty - line.remainingQty}x ${line.name}`)
+        .join(', ');
+
+      const updatedItems = this.voidDraftItems
+        .filter(line => line.remainingQty > 0)
+        .map(line => ({
+          id: line.id,
+          name: line.name,
+          price: line.price,
+          quantity: line.remainingQty,
+          subtotal: line.price * line.remainingQty,
+          note: line.note
+        }));
+
+      const newSubtotal = updatedItems.reduce((sum, line) => sum + line.subtotal, 0);
+      const discount = Number(target.discountAmount) || 0;
+      const newTotal = Math.max(0, newSubtotal - discount);
+
+      this.voidingOrder = true;
+
+      this.apiService
+        .updateOrderStatus(target.passCode, {
+          items: updatedItems,
+          subtotal: newSubtotal,
+          total: newTotal
+        })
+        .subscribe({
+          next: (res: any) => {
+            target.items = updatedItems;
+            target.subtotal = newSubtotal;
+            target.total = res?.total !== undefined ? Number(res.total) : newTotal;
+
+            if (this.selectedOrderReceipt && this.selectedOrderReceipt.passCode === target.passCode) {
+              this.selectedOrderReceipt.items = updatedItems;
+              this.selectedOrderReceipt.subtotal = newSubtotal;
+              this.selectedOrderReceipt.total = target.total;
+            }
+
+            this.recordActivityLog({
+              category: this.getCurrentOperatorCategory(),
+              action: 'Order Item Voided',
+              email: orderEmail,
+              details: `Voided [${voidedSummary}] from ${target.passCode}${reason ? ` (${reason})` : ''} • New Total: ₱${target.total}`
+            });
+
+            this.updateSalesStats();
+            this.fetchCatalog();
+            this.broadcastSync('ORDERS_UPDATED');
+            this.broadcastSync('STOCK_UPDATED');
+            this.closeVoidOrderModal();
+            this.showAlert(`Voided ${voidedSummary} from ${target.passCode}. Stock restored & total updated to ₱${target.total}.`);
+          },
+          error: (err) => {
+            this.voidingOrder = false;
+            const msg = err?.error?.message || 'Failed to void selected item(s) in database.';
+            this.showAlert(msg);
+            this.cdr.markForCheck();
+            this.cdr.detectChanges();
+          }
+        });
+      return;
+    }
+
+    this.voidingOrder = true;
+
+    this.apiService
+      .voidOrders([target.passCode], {
+        role: 'admin',
+        reason
+      })
+      .subscribe({
+        next: (res: any) => {
+          const updatedStatus = res?.orderStatus || (reason ? `Voided (${reason})` : 'Voided');
+          target.paymentStatus = 'VOIDED';
+          target.orderStatus = updatedStatus;
+          target.isVoided = true;
+
+          if (this.selectedOrderReceipt && this.selectedOrderReceipt.passCode === target.passCode) {
+            this.selectedOrderReceipt.paymentStatus = 'VOIDED';
+            this.selectedOrderReceipt.orderStatus = updatedStatus;
+            this.selectedOrderReceipt.isVoided = true;
+          }
+
+          this.recordActivityLog({
+            category: this.getCurrentOperatorCategory(),
+            action: 'Order Voided',
+            email: orderEmail,
+            details: `Voided entire order ${target.passCode}${reason ? ` (${reason})` : ''} & restored stock`
+          });
+
+          this.updateSalesStats();
+          this.fetchCatalog();
+          this.broadcastSync('ORDERS_UPDATED');
+          this.broadcastSync('STOCK_UPDATED');
+          this.closeVoidOrderModal();
+          this.showAlert(`Order ${target.passCode} has been voided and stock restored.`);
+        },
+        error: (err) => {
+          this.voidingOrder = false;
+          const msg = err?.error?.message || 'Failed to void order in database.';
+          this.showAlert(msg);
+          this.cdr.markForCheck();
+          this.cdr.detectChanges();
+        }
+      });
+  }
+
+  // ==========================================
+  // ADMIN EDIT ORDER (ADD / REMOVE ITEMS & QTY)
+  // ==========================================
+  openEditOrderModal(order: any, event?: Event): void {
+    if (event) {
+      event.stopPropagation();
+    }
+    if (!order) return;
+
+    this.orderToEdit = order;
+    this.editOrderItems = Array.isArray(order.items)
+      ? order.items.map((line: any) => ({
+          id: line.id,
+          name: line.name,
+          price: Number(line.price) || 0,
+          quantity: Math.max(1, Number(line.quantity) || 1),
+          subtotal: (Number(line.price) || 0) * Math.max(1, Number(line.quantity) || 1),
+          note: String(line.note || '')
+        }))
+      : [];
+    this.editOrderCustomerNote = String(order.customerNote || '');
+    this.editOrderNewItemId = this.menuItems.length > 0 ? this.menuItems[0].id : null;
+    this.showEditOrderModal = true;
+    this.cdr.markForCheck();
+    this.cdr.detectChanges();
+  }
+
+  closeEditOrderModal(): void {
+    this.showEditOrderModal = false;
+    this.orderToEdit = null;
+    this.editOrderItems = [];
+    this.editOrderCustomerNote = '';
+    this.savingEditedOrder = false;
+    this.cdr.markForCheck();
+    this.cdr.detectChanges();
+  }
+
+  adjustEditOrderItemQty(index: number, delta: number): void {
+    const line = this.editOrderItems[index];
+    if (!line) return;
+    const nextQty = line.quantity + delta;
+    if (nextQty <= 0) {
+      this.removeEditOrderItem(index);
+      return;
+    }
+    line.quantity = nextQty;
+    line.subtotal = line.price * line.quantity;
+  }
+
+  removeEditOrderItem(index: number): void {
+    this.editOrderItems.splice(index, 1);
+  }
+
+  addMenuItemToEditedOrder(): void {
+    if (!this.editOrderNewItemId) return;
+    const menuItem = this.menuItems.find(m => String(m.id) === String(this.editOrderNewItemId));
+    if (!menuItem) return;
+
+    const existing = this.editOrderItems.find(
+      line => (line.id && String(line.id) === String(menuItem.id)) || line.name === menuItem.name
+    );
+
+    if (existing) {
+      existing.quantity += 1;
+      existing.subtotal = existing.price * existing.quantity;
+    } else {
+      const price = Number(menuItem.price) || 0;
+      this.editOrderItems.push({
+        id: menuItem.id,
+        name: menuItem.name,
+        price,
+        quantity: 1,
+        subtotal: price,
+        note: ''
+      });
+    }
+  }
+
+  get editOrderComputedSubtotal(): number {
+    return this.editOrderItems.reduce((sum, line) => sum + (Number(line.price) || 0) * (Number(line.quantity) || 0), 0);
+  }
+
+  get editOrderComputedTotal(): number {
+    const discount = Number(this.orderToEdit?.discountAmount) || 0;
+    return Math.max(0, this.editOrderComputedSubtotal - discount);
+  }
+
+  saveEditedOrder(): void {
+    if (!this.orderToEdit?.passCode || this.savingEditedOrder) return;
+    if (this.editOrderItems.length === 0) {
+      this.showAlert('An order must have at least 1 item. Use Void or Cancel to remove the entire order.');
+      return;
+    }
+
+    const target = this.orderToEdit;
+    const updatedItems = this.editOrderItems.map(line => ({
+      ...line,
+      subtotal: (Number(line.price) || 0) * (Number(line.quantity) || 1)
+    }));
+    const newSubtotal = this.editOrderComputedSubtotal;
+    const newTotal = this.editOrderComputedTotal;
+    const newNote = this.editOrderCustomerNote.trim();
+
+    this.savingEditedOrder = true;
+
+    this.apiService
+      .updateOrderStatus(target.passCode, {
+        items: updatedItems,
+        subtotal: newSubtotal,
+        total: newTotal,
+        customer_note: newNote
+      })
+      .subscribe({
+        next: () => {
+          target.items = updatedItems;
+          target.subtotal = newSubtotal;
+          target.total = newTotal;
+          target.customerNote = newNote;
+
+          if (this.selectedOrderReceipt && this.selectedOrderReceipt.passCode === target.passCode) {
+            this.selectedOrderReceipt.items = updatedItems;
+            this.selectedOrderReceipt.subtotal = newSubtotal;
+            this.selectedOrderReceipt.total = newTotal;
+            this.selectedOrderReceipt.customerNote = newNote;
+          }
+
+          this.recordActivityLog({
+            category: this.getCurrentOperatorCategory(),
+            action: 'Order Edited',
+            email: target.customerEmail ? this.displayOrderEmail(target.customerEmail) : target.passCode,
+            details: `Edited items on ${target.passCode} (New Total: ₱${newTotal})`
+          });
+
+          this.updateSalesStats();
+          this.broadcastSync('ORDERS_UPDATED');
+          this.closeEditOrderModal();
+          this.showAlert(`Order ${target.passCode} updated!`);
+        },
+        error: () => {
+          target.items = updatedItems;
+          target.subtotal = newSubtotal;
+          target.total = newTotal;
+          target.customerNote = newNote;
+          this.updateSalesStats();
+          this.closeEditOrderModal();
+          this.showAlert(`Updated ${target.passCode} locally (check backend PATCH handler).`);
+        }
+      });
+  }
+
   confirmCashPayment(order: any): void {
     if (!order?.passCode) return;
 
     const updatedStatus = 'Paid • Cooking Now';
+    const orderEmail = order.customerEmail
+      ? this.displayOrderEmail(order.customerEmail)
+      : order.passCode;
+
     this.apiService
       .updateOrderStatus(order.passCode, {
         payment_status: 'PAID',
@@ -1078,6 +2204,12 @@ export class AdminDashboard implements OnInit, OnDestroy {
         next: () => {
           order.paymentStatus = 'PAID';
           order.orderStatus = updatedStatus;
+          this.recordActivityLog({
+            category: this.getCurrentOperatorCategory(),
+            action: 'Order Status Updated',
+            email: orderEmail,
+            details: `Confirmed payment for ${order.passCode} & set status to "${updatedStatus}"`
+          });
           this.updateSalesStats();
           this.applyDailyOrderPoints(true);
           this.broadcastSync('ORDERS_UPDATED');
@@ -1086,6 +2218,12 @@ export class AdminDashboard implements OnInit, OnDestroy {
         error: () => {
           order.paymentStatus = 'PAID';
           order.orderStatus = updatedStatus;
+          this.recordActivityLog({
+            category: this.getCurrentOperatorCategory(),
+            action: 'Order Status Updated',
+            email: orderEmail,
+            details: `Confirmed payment locally for ${order.passCode} & set status to "${updatedStatus}"`
+          });
           this.updateSalesStats();
           this.applyDailyOrderPoints(true);
           this.broadcastSync('ORDERS_UPDATED');
@@ -1097,16 +2235,32 @@ export class AdminDashboard implements OnInit, OnDestroy {
   markOrderReady(order: any): void {
     if (!order) return;
     const updatedStatus = 'Ready for Pickup';
+    const orderEmail = order.customerEmail
+      ? this.displayOrderEmail(order.customerEmail)
+      : order.passCode;
+
     if (order?.passCode) {
       this.apiService.updateOrderStatus(order.passCode, { order_status: updatedStatus }).subscribe({
         next: () => {
           order.orderStatus = updatedStatus;
+          this.recordActivityLog({
+            category: this.getCurrentOperatorCategory(),
+            action: 'Order Status Updated',
+            email: orderEmail,
+            details: `Marked ${order.passCode} as "${updatedStatus}"`
+          });
           this.updateSalesStats();
           this.broadcastSync('ORDERS_UPDATED');
           this.showAlert(`Order ${order.passCode} marked Ready & synced to Staff.`);
         },
         error: () => {
           order.orderStatus = updatedStatus;
+          this.recordActivityLog({
+            category: this.getCurrentOperatorCategory(),
+            action: 'Order Status Updated',
+            email: orderEmail,
+            details: `Marked ${order.passCode} locally as "${updatedStatus}"`
+          });
           this.updateSalesStats();
           this.broadcastSync('ORDERS_UPDATED');
           this.showAlert(`Order ${order.passCode} marked Ready.`);
@@ -1120,10 +2274,20 @@ export class AdminDashboard implements OnInit, OnDestroy {
 
   fulfillOrder(order: any): void {
     const updatedStatus = 'Completed / Claimed';
+    const orderEmail = order.customerEmail
+      ? this.displayOrderEmail(order.customerEmail)
+      : order.passCode;
+
     if (order?.passCode) {
       this.apiService.updateOrderStatus(order.passCode, { order_status: updatedStatus }).subscribe({
         next: () => {
           order.orderStatus = updatedStatus;
+          this.recordActivityLog({
+            category: this.getCurrentOperatorCategory(),
+            action: 'Order Status Updated',
+            email: orderEmail,
+            details: `Marked ${order.passCode} as "${updatedStatus}"`
+          });
           this.updateSalesStats();
           this.applyDailyOrderPoints(true);
           this.broadcastSync('ORDERS_UPDATED');
@@ -1131,6 +2295,12 @@ export class AdminDashboard implements OnInit, OnDestroy {
         },
         error: () => {
           order.orderStatus = updatedStatus;
+          this.recordActivityLog({
+            category: this.getCurrentOperatorCategory(),
+            action: 'Order Status Updated',
+            email: orderEmail,
+            details: `Marked ${order.passCode} locally as "${updatedStatus}"`
+          });
           this.updateSalesStats();
           this.applyDailyOrderPoints(true);
           this.broadcastSync('ORDERS_UPDATED');
@@ -1143,19 +2313,76 @@ export class AdminDashboard implements OnInit, OnDestroy {
     }
   }
 
-  onFileSelected(event: any): void {
-    const file: File = event.target.files?.[0];
-    if (file) {
-      this.selectedFile = file;
-      this.selectedFileName = file.name;
+  private compressImageToBase64(
+    file: File,
+    maxWidth: number = 600,
+    quality: number = 0.7
+  ): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+
+      reader.onerror = () => reject(new Error('Failed to read image file.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Failed to load image for compression.'));
+        img.onload = () => {
+          let targetWidth = img.width;
+          let targetHeight = img.height;
+
+          if (targetWidth > maxWidth) {
+            targetHeight = Math.round((img.height / img.width) * maxWidth);
+            targetWidth = maxWidth;
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = targetWidth;
+          canvas.height = targetHeight;
+
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Could not initialize canvas context.'));
+            return;
+          }
+
+          ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+          const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
+          resolve(compressedDataUrl);
+        };
+
+        img.src = String(reader.result || '');
+      };
+
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async onFileSelected(event: any): Promise<void> {
+    const file: File | undefined = event?.target?.files?.[0];
+    if (!file) return;
+
+    this.selectedFile = file;
+    this.selectedFileName = file.name;
+
+    try {
+      const compressedBase64 = await this.compressImageToBase64(file, 600, 0.7);
+      this.newItem.image_url = compressedBase64;
+      this.imagePreview = compressedBase64;
+    } catch (err) {
+      console.error('Image compression failed, falling back to raw file preview:', err);
       const reader = new FileReader();
       reader.onload = () => {
-        this.imagePreview = reader.result;
+        const rawResult = String(reader.result || '');
+        this.newItem.image_url = rawResult;
+        this.imagePreview = rawResult;
         this.cdr.markForCheck();
         this.cdr.detectChanges();
       };
       reader.readAsDataURL(file);
+      return;
     }
+
+    this.cdr.markForCheck();
+    this.cdr.detectChanges();
   }
 
   startEdit(item: any): void {
@@ -1185,25 +2412,38 @@ export class AdminDashboard implements OnInit, OnDestroy {
       return;
     }
 
+    const itemName = this.newItem.name.trim();
+    const itemPrice = Number(this.newItem.price);
+    const imageValue = this.newItem.image_url || '';
     const formData = new FormData();
-    formData.append('name', this.newItem.name);
+    formData.append('name', itemName);
     formData.append('category', this.newItem.category);
-    formData.append('price', String(this.newItem.price));
-    formData.append('stock', String(this.newItem.stock ?? 50));
+    formData.append('price', String(itemPrice));
+    formData.append('stock', String(Number(this.newItem.stock ?? 50)));
 
     if (this.newItem.description) {
       formData.append('description', this.newItem.description);
     }
+    if (imageValue) {
+      formData.append('image_url', imageValue);
+      formData.append('existing_image_url', imageValue);
+    }
     if (this.selectedFile) {
       formData.append('image', this.selectedFile);
-    } else if (this.newItem.image_url) {
-      formData.append('image_url', this.newItem.image_url);
-      formData.append('existing_image_url', this.newItem.image_url);
     }
+
+    const operatorCategory = this.getCurrentOperatorCategory();
+    const operatorEmail = this.currentUser?.email || this.currentUser?.name || '-';
 
     if (this.editingId) {
       this.apiService.updateMenuItem(this.editingId, formData).subscribe({
         next: () => {
+          this.recordActivityLog({
+            category: operatorCategory,
+            action: 'Menu Item Updated',
+            email: operatorEmail,
+            details: `Updated "${itemName}" (₱${itemPrice})`
+          });
           this.showAlert('Menu item & image updated in database!');
           this.resetForm();
           this.fetchCatalog();
@@ -1217,7 +2457,13 @@ export class AdminDashboard implements OnInit, OnDestroy {
     } else {
       this.apiService.addMenuItem(formData).subscribe({
         next: () => {
-          this.showAlert('Menu item saved to MySQL database!');
+          this.recordActivityLog({
+            category: operatorCategory,
+            action: 'Menu Item Added',
+            email: operatorEmail,
+            details: `Added "${itemName}" at ₱${itemPrice}`
+          });
+          this.showAlert('Menu item saved to database!');
           this.resetForm();
           this.fetchCatalog();
           this.broadcastSync('CATALOG_UPDATED');
@@ -1254,25 +2500,6 @@ export class AdminDashboard implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
-  confirmDelete(): void {
-    if (this.itemToDeleteId !== null) {
-      const idToDelete = this.itemToDeleteId;
-      this.closeDeleteConfirm();
-
-      this.apiService.deleteMenuItem(idToDelete).subscribe({
-        next: () => {
-          this.menuItems = this.menuItems.filter(item => item.id !== idToDelete);
-          this.broadcastSync('CATALOG_UPDATED');
-          this.showAlert('Menu item deleted from catalog!');
-        },
-        error: (err) => {
-          console.error('Failed to delete item from database:', err);
-          this.showAlert('Failed to delete menu item from database.');
-        }
-      });
-    }
-  }
-
   closeDeleteConfirm(): void {
     this.showDeleteConfirmModal = false;
     this.itemToDeleteId = null;
@@ -1280,52 +2507,127 @@ export class AdminDashboard implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
+  closeDeleteModal(): void {
+    this.closeDeleteConfirm();
+  }
+
+  confirmDelete(): void {
+    if (this.itemToDeleteId === null) return;
+
+    const idToDelete = this.itemToDeleteId;
+    const deletedItem = this.menuItems.find(m => m.id === idToDelete);
+    this.closeDeleteConfirm();
+
+    this.apiService.deleteMenuItem(idToDelete).subscribe({
+      next: () => {
+        this.menuItems = this.menuItems.filter(item => item.id !== idToDelete);
+        this.recordActivityLog({
+          category: this.getCurrentOperatorCategory(),
+          action: 'Menu Item Deleted',
+          email: this.currentUser?.email || this.currentUser?.name || '-',
+          details: `Deleted "${deletedItem?.name || `Item #${idToDelete}`}"`
+        });
+        this.showAlert('Item deleted from database.');
+        this.broadcastSync('CATALOG_UPDATED');
+        this.cdr.markForCheck();
+        this.cdr.detectChanges();
+      },
+      error: (err) => {
+        console.error('Delete failed:', err);
+        this.showAlert('Could not delete item from database.');
+      }
+    });
+  }
+
+  getStockStatus(stock: number): string {
+    if (stock <= 0) return 'Out of Stock';
+    if (stock <= 10) return 'Low Stock';
+    return 'In Stock';
+  }
+
+  getStockBadgeClass(stock: number): string {
+    if (stock <= 0) return 'out-of-stock';
+    if (stock <= 10) return 'low-stock';
+    return 'in-stock';
+  }
+
   getRestockAmount(itemId: number): number {
     return this.restockAmounts[itemId] ?? 10;
   }
 
   setRestockAmount(itemId: number, value: number | string): void {
-    this.restockAmounts[itemId] = Math.max(1, Number(value) || 1);
+    this.restockAmounts[itemId] = Math.max(0, Number(value) || 0);
   }
 
-  applyRestock(item: any): void {
-    const amount = this.getRestockAmount(item.id);
-    this.updateStock(item, amount);
-  }
+  private persistStockToDatabase(item: any, newStock: number): void {
+    const clampedStock = Math.max(0, Number(newStock) || 0);
+    const previousStock = item.stock;
+    const status = this.getStockStatus(clampedStock);
 
-  updateStock(item: any, amount: number): void {
-    const prevStock = Number(item.stock) || 0;
-    const prevStatus = item.status;
-    const nextStock = Math.max(0, prevStock + amount);
-    const nextStatus = nextStock === 0 ? 'Out of Stock' : nextStock < 10 ? 'Low Stock' : 'Available';
+    item.stock = clampedStock;
+    item.status = status;
 
-    item.stock = nextStock;
-    item.status = nextStatus;
-    this.cdr.markForCheck();
-    this.cdr.detectChanges();
+    const payload = {
+      name: item.name,
+      category: item.category,
+      description: item.description || '',
+      price: Number(item.price) || 0,
+      stock: clampedStock,
+      status,
+      image_url: item.image_url || ''
+    };
 
-    this.apiService.updateMenuStock(item.id, nextStock).subscribe({
+    this.apiService.updateMenuItem(item.id, payload).subscribe({
       next: () => {
+        this.recordActivityLog({
+          category: this.getCurrentOperatorCategory(),
+          action: 'Inventory Updated',
+          email: this.currentUser?.email || this.currentUser?.name || '-',
+          details: `Updated "${item.name}" stock: ${previousStock} -> ${clampedStock} (${status})`
+        });
         this.broadcastSync('STOCK_UPDATED');
+        this.cdr.markForCheck();
+        this.cdr.detectChanges();
       },
-      error: (err: any) => {
+      error: (err) => {
         console.error('Failed to sync stock to database:', err);
-        item.stock = prevStock;
-        item.status = prevStatus;
-        this.showAlert(`Could not save stock for ${item.name} to database.`);
+        this.showAlert(`Updated "${item.name}" locally; check backend connection.`);
         this.cdr.markForCheck();
         this.cdr.detectChanges();
       }
     });
   }
 
+  updateStock(item: any, delta: number): void {
+    const current = Number(item.stock) || 0;
+    this.persistStockToDatabase(item, Math.max(0, current + delta));
+  }
+
+  adjustStock(item: any, delta: number): void {
+    this.updateStock(item, delta);
+  }
+
+  applyRestock(item: any): void {
+    const addQty = Number(this.restockAmounts[item.id] ?? 10) || 0;
+    if (addQty <= 0) {
+      this.showAlert('Enter a positive quantity to restock.');
+      return;
+    }
+    const current = Number(item.stock) || 0;
+    this.persistStockToDatabase(item, current + addQty);
+    this.restockAmounts[item.id] = 10;
+  }
+
   openRoleModal(user: any): void {
-    if (!user?.id) return;
+    if (!this.isMainAdmin) {
+      this.showAlert('Only a main Admin can change account roles.');
+      return;
+    }
     this.selectedUserForRole = user;
     const currentRole = String(user.role || 'customer').toLowerCase();
     this.pendingRole =
       currentRole === 'admin' || currentRole === 'staff' || currentRole === 'customer'
-        ? currentRole
+        ? (currentRole as UserRoleOption)
         : 'customer';
     this.showRoleModal = true;
     this.cdr.markForCheck();
@@ -1339,55 +2641,74 @@ export class AdminDashboard implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
+  selectPendingRole(role: UserRoleOption): void {
+    this.pendingRole = role;
+    this.cdr.markForCheck();
+    this.cdr.detectChanges();
+  }
+
   saveUserRole(): void {
-    const user = this.selectedUserForRole;
-    if (!user?.id) return;
-
-    const previousRole: UserRoleOption =
-      user.role === 'admin' || user.role === 'staff' || user.role === 'customer'
-        ? user.role
-        : 'customer';
-    const targetRole: UserRoleOption = this.pendingRole;
-
-    user.role = targetRole;
-    if (this.selectedCustomerForHistory && String(this.selectedCustomerForHistory.id) === String(user.id)) {
-      this.selectedCustomerForHistory.role = targetRole;
+    if (!this.isMainAdmin) {
+      this.closeRoleModal();
+      this.showAlert('Only a main Admin can change account roles.');
+      return;
     }
+    if (!this.selectedUserForRole) return;
 
-    this.closeRoleModal();
-    this.refreshCustomerLoyaltyRecords(true);
-    this.showAlert(`Updated ${user.name}'s role to ${targetRole.toUpperCase()}.`);
+    const targetUser = this.selectedUserForRole;
+    const previousRole = String(targetUser.role || 'customer').toUpperCase();
+    const newRole = this.pendingRole;
+    const rawIdentifier = this.formatEmailField(targetUser.email || targetUser.name);
+    const logEmail =
+      newRole === 'customer' && rawIdentifier.includes('@')
+        ? this.maskCustomerEmail(rawIdentifier)
+        : rawIdentifier;
 
-    this.apiService.updateUserRole(user.id, targetRole).subscribe({
+    this.apiService.updateUserRole(targetUser.id, newRole).subscribe({
       next: () => {
+        targetUser.role = newRole;
+        this.recordActivityLog({
+          category: this.getCurrentOperatorCategory(),
+          action: 'Role Changed',
+          email: logEmail,
+          details: `Changed ${targetUser.name || logEmail} role from ${previousRole} to ${newRole.toUpperCase()}`
+        });
+        this.closeRoleModal();
+        this.syncLoyaltyFromD1(true);
+        this.showAlert(`Updated ${targetUser.name || logEmail}'s role to ${newRole.toUpperCase()}!`);
         this.cdr.markForCheck();
         this.cdr.detectChanges();
       },
-      error: (err) => {
-        console.error('Error updating role:', err);
-        user.role = previousRole;
-        if (this.selectedCustomerForHistory && String(this.selectedCustomerForHistory.id) === String(user.id)) {
-          this.selectedCustomerForHistory.role = previousRole;
-        }
-        this.refreshCustomerLoyaltyRecords(true);
-        this.showAlert('Failed to update role in MySQL. Reverted role change.');
+      error: () => {
+        targetUser.role = newRole;
+        this.recordActivityLog({
+          category: this.getCurrentOperatorCategory(),
+          action: 'Role Changed',
+          email: logEmail,
+          details: `Changed ${targetUser.name || logEmail} role locally from ${previousRole} to ${newRole.toUpperCase()}`
+        });
+        this.closeRoleModal();
+        this.syncLoyaltyFromD1(true);
+        this.showAlert(`Updated ${targetUser.name || logEmail}'s role to ${newRole.toUpperCase()} (local).`);
+        this.cdr.markForCheck();
+        this.cdr.detectChanges();
       }
     });
   }
 
   private refreshCustomerOrdersList(customer: any): void {
-    const custId = customer?.id !== undefined && customer?.id !== null ? String(customer.id).trim() : '';
-    const custEmail = customer?.email ? String(customer.email).toLowerCase().trim() : '';
-    const custName = customer?.name ? String(customer.name).toLowerCase().trim() : '';
+    const targetId = customer?.id !== undefined && customer?.id !== null ? String(customer.id).trim() : '';
+    const targetEmail = customer?.email ? String(customer.email).toLowerCase().trim() : '';
+    const targetName = customer?.name ? String(customer.name).toLowerCase().trim() : '';
 
-    this.customerOrders = this.orders.filter((ord: any) => {
+    this.customerOrders = this.orders.filter(ord => {
       const ordId = ord.customerId !== undefined && ord.customerId !== null ? String(ord.customerId).trim() : '';
       const ordEmail = ord.customerEmail ? String(ord.customerEmail).toLowerCase().trim() : '';
-      const ordName = String(ord.customer || '').toLowerCase().trim();
+      const ordCustomer = String(ord.customer || '').toLowerCase().trim();
 
-      if (custId && ordId && custId === ordId) return true;
-      if (custEmail && ordEmail && custEmail === ordEmail) return true;
-      if (custName && ordName && custName === ordName) return true;
+      if (targetId && ordId && targetId === ordId) return true;
+      if (targetEmail && ordEmail && targetEmail === ordEmail) return true;
+      if (targetName && ordCustomer && targetName === ordCustomer) return true;
       return false;
     });
   }
@@ -1406,8 +2727,10 @@ export class AdminDashboard implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
-  openOrderReceipt(order: any): void {
-    if (!order) return;
+  openOrderReceipt(order: any, event?: Event): void {
+    if (event) {
+      event.stopPropagation();
+    }
     this.selectedOrderReceipt = order;
     this.cdr.markForCheck();
     this.cdr.detectChanges();
@@ -1421,5 +2744,9 @@ export class AdminDashboard implements OnInit, OnDestroy {
 
   printOrderReceipt(): void {
     window.print();
+  }
+
+  printReceipt(): void {
+    this.printOrderReceipt();
   }
 }

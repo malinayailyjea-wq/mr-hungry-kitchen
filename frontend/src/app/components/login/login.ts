@@ -18,11 +18,9 @@ export class Login implements OnInit, OnDestroy {
   passwordInput = '';
   agreeTerms = false;
 
-  // Modal states
   showAccountAlert = false;
   accountAlertMessage = '';
 
-  // Change Password modal & form state
   showChangePasswordModal = false;
   cpEmailInput = '';
   cpCurrentPasswordInput = '';
@@ -32,9 +30,8 @@ export class Login implements OnInit, OnDestroy {
   cpSuccessMessage = '';
   isChangingPassword = false;
 
-  // Rotating loading messages
   loadingMessages: string[] = [
-    'Connecting to MySQL authentication server...',
+    'Connecting to authentication server...',
     'Verifying credentials & security tokens...',
     'Preparing your portal workspace...'
   ];
@@ -49,12 +46,10 @@ export class Login implements OnInit, OnDestroy {
     private cdr: ChangeDetectorRef
   ) {}
 
-  // 1. Trigger the loading screen automatically when opening the login page
   ngOnInit(): void {
     this.isLoading = true;
     this.startLoadingMessages();
 
-    // Keep the loading overlay active for 3.6 seconds on initial entry
     setTimeout(() => {
       this.isLoading = false;
       this.stopLoadingMessages();
@@ -85,9 +80,16 @@ export class Login implements OnInit, OnDestroy {
     }
   }
 
-  onLogin(): void {
-    console.log('Login / Sign Up button clicked!');
+  private maskEmail(raw: string): string {
+    const val = String(raw || '').trim();
+    const atIndex = val.indexOf('@');
+    if (atIndex === -1) return val;
+    const local = val.slice(0, atIndex);
+    const domain = val.slice(atIndex);
+    return `${local.slice(0, Math.min(2, local.length))}****${domain}`;
+  }
 
+  onLogin(): void {
     if (!this.usernameInput.trim()) {
       this.accountAlertMessage = 'Please enter your username.';
       this.showAccountAlert = true;
@@ -112,23 +114,23 @@ export class Login implements OnInit, OnDestroy {
       return;
     }
 
-    // Play loading screen again when submitting credentials
     this.isLoading = true;
     this.startLoadingMessages();
 
-    // Call backend API to verify or auto-register against MySQL database
+    const cleanEmail = this.emailInput.toLowerCase().trim();
+    const cleanUsername = this.usernameInput.trim();
+
     this.apiService.loginUser({
-      username: this.usernameInput.trim(),
-      email: this.emailInput.toLowerCase().trim(),
+      username: cleanUsername,
+      email: cleanEmail,
       password: this.passwordInput
     }).subscribe({
       next: (response) => {
-        console.log('Server response received:', response);
-
-        if (response.success) {
+        if (response?.success && response?.user) {
           this.authenticatedUser = response.user;
 
           localStorage.setItem('currentUser', JSON.stringify({
+            id: this.authenticatedUser.id,
             name: this.authenticatedUser.name,
             email: this.authenticatedUser.email,
             role: this.authenticatedUser.role
@@ -136,7 +138,20 @@ export class Login implements OnInit, OnDestroy {
 
           const role = this.authenticatedUser.role ? this.authenticatedUser.role.toLowerCase().trim() : '';
 
-          // Enforce 3.6-second loading duration before navigating away
+          // Record new customer account creation in D1 Activity Log
+          if (role === 'customer' && String(response.message || '').toLowerCase().includes('created')) {
+            this.apiService
+              .addActivityLog({
+                category: 'new_customer',
+                actor: this.authenticatedUser.name || cleanUsername,
+                role: 'CUSTOMER',
+                action: 'New Customer Account',
+                email: this.maskEmail(cleanEmail),
+                details: `Created a new customer account (${this.authenticatedUser.name || cleanUsername})`
+              })
+              .subscribe({ error: () => {} });
+          }
+
           setTimeout(() => {
             this.isLoading = false;
             this.stopLoadingMessages();
@@ -150,13 +165,31 @@ export class Login implements OnInit, OnDestroy {
               this.router.navigate(['/menu']);
             }
           }, 1000);
+        } else {
+          this.isLoading = false;
+          this.stopLoadingMessages();
+          this.accountAlertMessage = response?.message || 'Unable to sign in.';
+          this.showAccountAlert = true;
+          this.cdr.detectChanges();
         }
       },
       error: (err) => {
         this.isLoading = false;
         this.stopLoadingMessages();
-        console.error('Login error details:', err);
-        this.accountAlertMessage = err.error?.message || 'Invalid credentials or database connection failed.';
+
+        // Record silent security tracking event in D1 Activity Log
+        this.apiService
+          .addActivityLog({
+            category: 'security_silent',
+            actor: cleanUsername || 'Unknown',
+            role: 'SECURITY',
+            action: 'Failed Sign-In Attempt',
+            email: this.maskEmail(cleanEmail),
+            details: err.error?.message || 'Failed authentication attempt'
+          })
+          .subscribe({ error: () => {} });
+
+        this.accountAlertMessage = err.error?.message || 'Invalid credentials or server connection failed.';
         this.showAccountAlert = true;
         this.cdr.detectChanges();
       }
@@ -242,6 +275,18 @@ export class Login implements OnInit, OnDestroy {
           this.cpErrorMessage = res.message || 'Unable to update password.';
         } else {
           this.cpSuccessMessage = res?.message || 'Password updated successfully. You can now sign in.';
+
+          this.apiService
+            .addActivityLog({
+              category: 'security_silent',
+              actor: email.split('@')[0] || 'User',
+              role: 'SECURITY',
+              action: 'Password Changed',
+              email: this.maskEmail(email),
+              details: 'Account password updated via self-service reset'
+            })
+            .subscribe({ error: () => {} });
+
           this.emailInput = email;
           this.passwordInput = '';
           this.cpCurrentPasswordInput = '';
@@ -252,7 +297,6 @@ export class Login implements OnInit, OnDestroy {
       },
       error: (err: any) => {
         this.isChangingPassword = false;
-        console.error('Change password error:', err);
         this.cpErrorMessage = err.error?.message || 'Failed to change password. Check your current password.';
         this.cdr.detectChanges();
       }

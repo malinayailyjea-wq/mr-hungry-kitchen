@@ -20,7 +20,7 @@
         <img src="../../../assets/1.png" alt="Mr Hungry Logo" class="header-logo-img" />
         <div class="brand-text">
           <h2>MR HUNGRY <span class="orange-text">KITCHEN</span></h2>
-          <p>SATISFY EVERY CRAVING • FAST ORDER & QR PASS</p>
+          <p>SATISFY EVERY CRAVING • FAST ORDER &amp; QR PASS</p>
         </div>
       </div>
 
@@ -75,15 +75,36 @@
 
   <!-- Main Content Area -->
   <div class="main-layout">
-    <!-- Left Column: Categories & Menu Grid -->
+    <!-- Left Column: Search Bar, Categories & Menu Grid -->
     <div class="menu-column">
+      <!-- Mobile-Friendly Search Bar (16px font prevents iOS Safari zoom) -->
+      <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
+        <div style="position: relative; flex: 1;">
+          <input
+            type="text"
+            [(ngModel)]="searchQuery"
+            placeholder="Search menu items (e.g., tonkatsu, burger, fries)..."
+            style="width: 100%; padding: 11px 40px 11px 16px; border-radius: 999px; border: 1.5px solid #e4e4e7; background: #ffffff; font-size: 16px; color: #18181b; outline: none; box-sizing: border-box;"
+          />
+          <button
+            *ngIf="searchQuery"
+            type="button"
+            (click)="clearSearch()"
+            aria-label="Clear search"
+            style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: #f4f4f5; border: none; border-radius: 999px; width: 26px; height: 26px; cursor: pointer; font-size: 0.82rem; color: #52525b; display: inline-flex; align-items: center; justify-content: center;">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <!-- Category Pills (Includes All Menu) -->
       <div class="category-scroll">
         <button
           *ngFor="let cat of categories"
           [class.active]="selectedCategory === cat"
           (click)="selectCategory(cat)"
           class="category-pill">
-          {{ cat }}
+          {{ cat === 'all' ? 'All Menu' : cat }}
         </button>
       </div>
 
@@ -104,14 +125,18 @@
 
       <section class="menu-section">
         <div class="section-header">
-          <h3>{{ selectedCategory }}</h3>
+          <h3>{{ selectedCategory === 'all' ? 'All Menu' : selectedCategory }}</h3>
           <span class="item-count" *ngIf="!loading">{{ filteredItems.length }} items</span>
         </div>
 
         <p *ngIf="loading" class="loading-text">Loading fresh menu items...</p>
 
+        <p *ngIf="!loading && filteredItems.length === 0" class="loading-text" style="text-align: center; padding: 24px 0; color: #71717a;">
+          No menu items matched "{{ searchQuery }}".
+        </p>
+
         <!-- Responsive Product Grid -->
-        <div class="product-grid" *ngIf="!loading">
+        <div class="product-grid" *ngIf="!loading && filteredItems.length > 0">
           <div
             class="product-card"
             *ngFor="let item of filteredItems"
@@ -187,6 +212,11 @@
                 🗑️ Delete
               </button>
             </div>
+            <div
+              *ngIf="item.note"
+              style="font-size: 0.76rem; color: #9a3412; background: #fff7ed; border-left: 2.5px solid #f97316; padding: 3px 8px; border-radius: 4px; margin: 4px 0 6px 0; word-break: break-word;">
+              Note: {{ item.note }}
+            </div>
             <div class="cart-item-bottom">
               <div class="qty-controls">
                 <button type="button" class="qty-btn" (click)="decreaseQuantity(item)">−</button>
@@ -246,7 +276,7 @@
               [(ngModel)]="loyalty.selectedReward"
               style="margin-top: 6px; width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid #fdba74; font-size: 0.8rem; background: #ffffff;">
               <option value="FREE_DRINK">Free Drink (1 item from Drinks)</option>
-              <option value="FREE_FRIES">Free Fries (1 item from Fries & Sides)</option>
+              <option value="FREE_FRIES">Free Fries (1 item from Fries &amp; Sides)</option>
               <option value="DISCOUNT_15">15% Loyalty Discount</option>
             </select>
           </div>
@@ -313,10 +343,10 @@
 </div>
 
 <!-- =========================================
-     ADD / SET QUANTITY POP-UP MODAL
+     ADD / SET QUANTITY & NOTE POP-UP MODAL
      ========================================= -->
 <div class="modal-backdrop" *ngIf="showAddModal && selectedProduct" (click)="closeAddModal()">
-  <div class="quantity-modal" (click)="$event.stopPropagation()">
+  <div class="quantity-modal" (click)="$event.stopPropagation()" style="max-height: 90vh; overflow-y: auto;">
     <button type="button" class="modal-close-x" (click)="closeAddModal()" aria-label="Close popup">✕</button>
 
     <div class="qty-modal-header">
@@ -397,6 +427,23 @@
       </div>
     </div>
 
+    <!-- Mobile-Friendly Additional Note (16px font prevents iOS Safari zoom) -->
+    <div style="margin: 14px 0;">
+      <label
+        for="itemAdditionalNote"
+        style="display: block; font-size: 0.85rem; font-weight: 700; color: #18181b; margin-bottom: 6px;">
+        Additional Note (Optional)
+      </label>
+      <textarea
+        id="itemAdditionalNote"
+        rows="2"
+        maxlength="200"
+        [(ngModel)]="modalNote"
+        placeholder="e.g., No onions, extra gravy, less ice..."
+        style="width: 100%; padding: 10px 12px; border-radius: 10px; border: 1.5px solid #e4e4e7; font-size: 16px; color: #18181b; resize: vertical; box-sizing: border-box; font-family: inherit;">
+      </textarea>
+    </div>
+
     <div class="qty-modal-summary">
       <span>Subtotal:</span>
       <strong>₱{{ getModalSubtotal() }}</strong>
@@ -436,6 +483,11 @@
             (click)="removeFromCart(item)">
             🗑️ Delete
           </button>
+        </div>
+        <div
+          *ngIf="item.note"
+          style="font-size: 0.78rem; color: #9a3412; background: #fff7ed; border-left: 2.5px solid #f97316; padding: 4px 8px; border-radius: 4px; margin: 4px 0 6px 0; word-break: break-word;">
+          Note: {{ item.note }}
         </div>
         <div class="cart-item-bottom">
           <div class="qty-controls">
@@ -496,7 +548,7 @@
           [(ngModel)]="loyalty.selectedReward"
           style="margin-top: 6px; width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid #fdba74; font-size: 0.8rem; background: #ffffff;">
           <option value="FREE_DRINK">Free Drink (1 item from Drinks)</option>
-          <option value="FREE_FRIES">Free Fries (1 item from Fries & Sides)</option>
+          <option value="FREE_FRIES">Free Fries (1 item from Fries &amp; Sides)</option>
           <option value="DISCOUNT_15">15% Loyalty Discount</option>
         </select>
       </div>
@@ -529,7 +581,7 @@
     <button type="button" class="modal-close-x" (click)="closePaymentModal()" aria-label="Close payment modal">✕</button>
 
     <div class="payment-header">
-      <span class="qr-badge">DINING & PAYMENT OPTION</span>
+      <span class="qr-badge">DINING &amp; PAYMENT OPTION</span>
       <h3>Total: <span class="orange-text">₱{{ getCartTotal() }}</span></h3>
       <p>Choose dine-in or take-out, then select how you want to pay.</p>
     </div>
@@ -610,7 +662,7 @@
     <!-- Cash Payment Info -->
     <div class="payment-detail-box" *ngIf="selectedPaymentMethod === 'cash'">
       <div class="status-note cash">
-         <strong>Pay at Counter:</strong> Save your QR Pass & Queue Number and present it at the counter to pay in cash.
+         <strong>Pay at Counter:</strong> Save your QR Pass &amp; Queue Number and present it at the counter to pay in cash.
       </div>
     </div>
 
@@ -710,9 +762,14 @@
 
     <!-- Order Items Summary -->
     <div class="qr-items-summary">
-      <div class="qr-item-line" *ngFor="let line of generatedPass.items">
-        <span>{{ line.name }} <strong>(x{{ line.quantity }})</strong></span>
-        <strong>₱{{ line.subtotal }}</strong>
+      <div class="qr-item-line" *ngFor="let line of generatedPass.items" style="flex-direction: column; align-items: stretch; gap: 2px;">
+        <div style="display: flex; justify-content: space-between;">
+          <span>{{ line.name }} <strong>(x{{ line.quantity }})</strong></span>
+          <strong>₱{{ line.subtotal }}</strong>
+        </div>
+        <small *ngIf="line.note" style="color: #b45309; font-weight: 600; word-break: break-word;">
+          Note: {{ line.note }}
+        </small>
       </div>
       <div *ngIf="generatedPass.discountAmount > 0" class="qr-item-line" style="color: #15803d;">
         <span>Loyalty Reward</span>
@@ -727,7 +784,7 @@
     <div class="qty-modal-actions">
       <button type="button" class="btn-cancel-modal" (click)="closeQrPassModal()">Close</button>
       <button type="button" class="btn-confirm-add" (click)="completeOrderAndGoToPasses()">
-        Done & Order History
+        Done &amp; Order History
       </button>
     </div>
   </div>

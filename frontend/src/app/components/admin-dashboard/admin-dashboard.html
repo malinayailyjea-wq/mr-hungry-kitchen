@@ -29,9 +29,10 @@
     <button type="button" [class.active]="activeTab === 'catalog'" (click)="activeTab = 'catalog'; fetchCatalog()">Menu &amp; Catalog</button>
     <button type="button" [class.active]="activeTab === 'inventory'" (click)="activeTab = 'inventory'; fetchCatalog()">Inventory &amp; Alerts</button>
     <button type="button" [class.active]="activeTab === 'orders'" (click)="activeTab = 'orders'; fetchOrders()">Orders &amp; QR Management</button>
-    <button type="button" [class.active]="activeTab === 'customers'" (click)="activeTab = 'customers'; fetchUsers()">Accounts</button>
+    <button type="button" [class.active]="activeTab === 'customers'" (click)="activeTab = 'customers'; fetchUsers()">Accounts &amp; Management</button>
     <button type="button" [class.active]="activeTab === 'loyalty'" (click)="activeTab = 'loyalty'; loadLoyaltyConfig(); fetchOrders()">Loyalty &amp; Points</button>
     <button type="button" [class.active]="activeTab === 'reports'" (click)="activeTab = 'reports'; fetchOrders()">Sales &amp; Reports</button>
+    <button type="button" [class.active]="activeTab === 'activity'" (click)="activeTab = 'activity'">Activity Log</button>
   </nav>
 
   <!-- TAB 1: Menu & Catalog Management -->
@@ -59,7 +60,11 @@
       </div>
 
       <div class="image-preview" *ngIf="imagePreview || newItem.image_url">
-        <img [src]="imagePreview || newItem.image_url" alt="Item Preview" />
+        <img
+          [src]="imagePreview || newItem.image_url"
+          alt="Item Preview"
+          (error)="imagePreview = null; newItem.image_url = ''"
+        />
         <div>
           <div style="font-size: 0.85rem; font-weight: 600; color: #0f172a;">
             {{ selectedFileName || 'Item Photo' }}
@@ -73,7 +78,7 @@
       <textarea [(ngModel)]="newItem.description" placeholder="Short description of ingredients (Optional)..."></textarea>
       <div class="form-actions">
         <button type="button" class="btn-primary" (click)="saveMenuItem()">
-          {{ editingId ? 'Save Changes' : '+ Add to MySQL Catalog' }}
+          {{ editingId ? 'Save Changes' : '+ Add to Catalog' }}
         </button>
         <button type="button" *ngIf="editingId" class="btn-secondary" (click)="resetForm()" style="margin-left: 10px;">Cancel</button>
       </div>
@@ -82,8 +87,12 @@
     <div class="card">
       <div class="card-header-flex">
         <h3 style="margin: 0;">Active Menu Catalog List</h3>
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <label style="font-size: 0.85rem; font-weight: 600; color: #475569;">Filter Category:</label>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <input
+            type="text"
+            [(ngModel)]="catalogSearchQuery"
+            placeholder="Search menu items..."
+            style="padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem; min-width: 210px;" />
           <select [(ngModel)]="selectedFilterCategory" style="padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem;">
             <option value="ALL">All Categories</option>
             <option value="rice meals">Rice Meals</option>
@@ -116,6 +125,7 @@
                     [src]="item.image_url"
                     [alt]="item.name"
                     class="inv-item-thumb"
+                    (error)="item.image_url = ''"
                   />
                   <div *ngIf="!item.image_url" class="inv-item-thumb inv-thumb-placeholder">
                     {{ item.name?.charAt(0) || '?' }}
@@ -132,7 +142,7 @@
               </td>
             </tr>
             <tr *ngIf="filteredMenuItems.length === 0">
-              <td colspan="5" style="text-align: center; color: #94a3b8; padding: 20px;">No menu items found in this category.</td>
+              <td colspan="5" style="text-align: center; color: #94a3b8; padding: 20px;">No matching menu items found.</td>
             </tr>
           </tbody>
         </table>
@@ -140,15 +150,22 @@
     </div>
   </section>
 
-  <!-- TAB 2: Inventory Monitoring & Alerts (Synced with DB & Staff) -->
+  <!-- TAB 2: Inventory Monitoring & Alerts -->
   <section class="tab-panel" *ngIf="activeTab === 'inventory'">
     <div class="card">
       <div class="card-header-flex">
         <div>
           <h3 style="margin: 0;">Real-Time Stock Monitoring &amp; Low Stock Alerts</h3>
-          <p class="subtitle" style="margin: 4px 0 0 0;">Synced with MySQL &amp; Staff Dashboard. Items under 10 units are marked Low Stock.</p>
+          <p class="subtitle" style="margin: 4px 0 0 0;">Synced with Database &amp; Staff Dashboard. Items under 10 units are marked Low Stock.</p>
         </div>
-        <button type="button" class="btn-secondary" (click)="fetchCatalog()">Sync Stock</button>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <input
+            type="text"
+            [(ngModel)]="inventorySearchQuery"
+            placeholder="Search stock item or category..."
+            style="padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem; min-width: 220px;" />
+          <button type="button" class="btn-secondary" (click)="fetchCatalog()">Sync Stock</button>
+        </div>
       </div>
 
       <div class="table-responsive">
@@ -163,7 +180,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr *ngFor="let item of menuItems">
+            <tr *ngFor="let item of filteredInventoryItems">
               <td>
                 <div class="inv-item-cell">
                   <img
@@ -171,6 +188,7 @@
                     [src]="item.image_url"
                     [alt]="item.name"
                     class="inv-item-thumb"
+                    (error)="item.image_url = ''"
                   />
                   <div *ngIf="!item.image_url" class="inv-item-thumb inv-thumb-placeholder">
                     {{ item.name?.charAt(0) || '?' }}
@@ -206,9 +224,9 @@
                 </div>
               </td>
             </tr>
-            <tr *ngIf="menuItems.length === 0">
+            <tr *ngIf="filteredInventoryItems.length === 0">
               <td colspan="5" style="text-align: center; color: #94a3b8; padding: 20px;">
-                No menu items available.
+                No matching inventory items found.
               </td>
             </tr>
           </tbody>
@@ -217,8 +235,27 @@
     </div>
   </section>
 
-  <!-- TAB 3: Order & QR Code Management (Clean Orders View, Graph Removed from Here) -->
+  <!-- TAB 3: Order & QR Code Management -->
   <section class="tab-panel" *ngIf="activeTab === 'orders'">
+    <!-- Search Bar for All Orders -->
+    <div class="card" style="padding: 14px 18px; margin-bottom: 16px;">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <input
+          type="text"
+          [(ngModel)]="ordersSearchQuery"
+          placeholder="Search orders by Pass Code, Queue #, Customer, Item, or Customer Note..."
+          style="flex: 1; min-width: 240px; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.92rem;" />
+        <button
+          *ngIf="ordersSearchQuery"
+          type="button"
+          class="btn-secondary"
+          (click)="ordersSearchQuery = ''">
+          Clear Search
+        </button>
+        <button type="button" class="btn-secondary" (click)="fetchOrders(true)">Refresh Orders</button>
+      </div>
+    </div>
+
     <div class="card orders-section-card upcoming-card">
       <div class="orders-section-header">
         <div>
@@ -226,7 +263,6 @@
           <p class="orders-section-sub">Synced with Staff Dashboard • Click pass code to view receipt</p>
         </div>
         <div class="orders-header-right">
-          <button type="button" class="btn-secondary" (click)="fetchOrders(true)">Refresh Orders</button>
           <span class="orders-count-pill upcoming-pill">{{ upcomingOrders.length }}</span>
         </div>
       </div>
@@ -255,20 +291,45 @@
                   </button>
                 </div>
               </td>
-              <td>{{ ord.customer }}</td>
+              <td>
+                <div>{{ ord.customer }}</div>
+                <small *ngIf="ord.customerNote" style="display: block; color: #b45309; font-style: italic; margin-top: 2px;">
+                  Note: {{ ord.customerNote }}
+                </small>
+              </td>
               <td>{{ ord.dining }}</td>
               <td>{{ ord.paymentMethod | uppercase }} ({{ ord.paymentStatus }})</td>
               <td>₱{{ ord.total }}</td>
               <td><span class="order-badge awaiting-badge">{{ ord.orderStatus }}</span></td>
               <td class="order-time-cell">{{ ord.shortTime }}</td>
               <td>
-                <button type="button" class="btn-paid-cook" (click)="confirmCashPayment(ord)">
-                  Paid &amp; Cook
-                </button>
+                <div style="display: inline-flex; align-items: stretch; gap: 6px;">
+                  <button
+                    type="button"
+                    class="btn-paid-cook"
+                    style="display: flex; align-items: center; justify-content: center; padding: 8px 16px; border-radius: 8px; font-weight: 700;"
+                    (click)="confirmCashPayment(ord)">
+                    Paid &amp; Cook
+                  </button>
+                  <div style="display: flex; flex-direction: column; gap: 4px; min-width: 78px;">
+                    <button
+                      type="button"
+                      style="background: #1e293b; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; font-size: 0.78rem; font-weight: 700; line-height: 1.25; cursor: pointer;"
+                      (click)="promptVoidOrder(ord, $event)">
+                      Void
+                    </button>
+                    <button
+                      type="button"
+                      style="background: #dc2626; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; font-size: 0.78rem; font-weight: 700; line-height: 1.25; cursor: pointer;"
+                      (click)="promptCancelOrder(ord, $event)">
+                      Cancel
+                    </button>
+                  </div>
+                </div>
               </td>
             </tr>
             <tr *ngIf="upcomingOrders.length === 0">
-              <td colspan="8" class="empty-orders-cell">No upcoming unpaid orders right now.</td>
+              <td colspan="8" class="empty-orders-cell">No matching upcoming unpaid orders.</td>
             </tr>
           </tbody>
         </table>
@@ -308,7 +369,12 @@
                   </button>
                 </div>
               </td>
-              <td>{{ ord.customer }}</td>
+              <td>
+                <div>{{ ord.customer }}</div>
+                <small *ngIf="ord.customerNote" style="display: block; color: #b45309; font-style: italic; margin-top: 2px;">
+                  Note: {{ ord.customerNote }}
+                </small>
+              </td>
               <td>{{ ord.dining }}</td>
               <td>{{ ord.paymentMethod | uppercase }} ({{ ord.paymentStatus }})</td>
               <td>₱{{ ord.total }}</td>
@@ -322,14 +388,40 @@
               </td>
               <td class="order-time-cell">{{ ord.shortTime }}</td>
               <td>
-                <div class="pending-action-group">
-                  <button type="button" class="btn-ready-order" (click)="markOrderReady(ord)">Ready</button>
-                  <button type="button" class="btn-complete-order" (click)="fulfillOrder(ord)">Complete</button>
+                <div style="display: inline-flex; align-items: stretch; gap: 6px;">
+                  <button
+                    type="button"
+                    class="btn-ready-order"
+                    style="display: flex; align-items: center; justify-content: center; padding: 8px 14px; border-radius: 8px; font-weight: 700;"
+                    (click)="markOrderReady(ord)">
+                    Ready
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-complete-order"
+                    style="display: flex; align-items: center; justify-content: center; padding: 8px 14px; border-radius: 8px; font-weight: 700;"
+                    (click)="fulfillOrder(ord)">
+                    Complete
+                  </button>
+                  <div style="display: flex; flex-direction: column; gap: 4px; min-width: 78px;">
+                    <button
+                      type="button"
+                      style="background: #1e293b; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; font-size: 0.78rem; font-weight: 700; line-height: 1.25; cursor: pointer;"
+                      (click)="promptVoidOrder(ord, $event)">
+                      Void
+                    </button>
+                    <button
+                      type="button"
+                      style="background: #dc2626; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; font-size: 0.78rem; font-weight: 700; line-height: 1.25; cursor: pointer;"
+                      (click)="promptCancelOrder(ord, $event)">
+                      Cancel
+                    </button>
+                  </div>
                 </div>
               </td>
             </tr>
             <tr *ngIf="pendingInProgressOrders.length === 0">
-              <td colspan="8" class="empty-orders-cell">No paid orders in progress.</td>
+              <td colspan="8" class="empty-orders-cell">No matching paid orders in progress.</td>
             </tr>
           </tbody>
         </table>
@@ -339,7 +431,7 @@
     <div class="card orders-section-card completed-card">
       <div class="orders-section-header">
         <div>
-          <h3 class="orders-section-title">Completed Orders</h3>
+          <h3 class="orders-section-title">Completed &amp; Cancelled Orders</h3>
           <p class="orders-section-sub">Grouped by month and date • Click pass code to view receipt</p>
         </div>
         <span class="orders-count-pill completed-pill">{{ allCompletedOrders.length }}</span>
@@ -364,7 +456,7 @@
       </div>
 
       <div *ngIf="groupedCompletedOrders.length === 0" class="empty-orders-cell" style="padding: 18px 0;">
-        No completed orders yet.
+        No completed or cancelled orders found.
       </div>
 
       <div *ngFor="let grp of groupedCompletedOrders" class="completed-group-block">
@@ -375,7 +467,7 @@
 
         <div class="date-sub-banner">
           <strong>{{ grp.dateLabel }}</strong>
-          <span>{{ grp.completedCount }} completed &bull; ₱{{ grp.dateRevenue }}</span>
+          <span>{{ grp.completedCount }} orders &bull; ₱{{ grp.dateRevenue }}</span>
         </div>
 
         <div class="table-responsive">
@@ -401,11 +493,23 @@
                     </button>
                   </div>
                 </td>
-                <td>{{ ord.customer }}</td>
+                <td>
+                  <div>{{ ord.customer }}</div>
+                  <small *ngIf="ord.customerNote" style="display: block; color: #b45309; font-style: italic; margin-top: 2px;">
+                    Note: {{ ord.customerNote }}
+                  </small>
+                </td>
                 <td>{{ ord.dining }}</td>
                 <td>{{ ord.paymentMethod | uppercase }} ({{ ord.paymentStatus }})</td>
                 <td>₱{{ ord.total }}</td>
-                <td><span class="order-badge completed-badge">{{ ord.orderStatus }}</span></td>
+                <td>
+                  <span
+                    class="order-badge"
+                    [class.completed-badge]="!ord.isCancelled && !ord.isVoided"
+                    [class.awaiting-badge]="ord.isCancelled || ord.isVoided">
+                    {{ ord.orderStatus }}
+                  </span>
+                </td>
                 <td>
                   <div class="date-time-stack">
                     <strong>{{ ord.dateLabel }}</strong>
@@ -420,15 +524,22 @@
     </div>
   </section>
 
-  <!-- TAB 4: Separated Admin, Staff & Customer Accounts -->
+  <!-- TAB 4: Accounts & Management -->
   <section class="tab-panel" *ngIf="activeTab === 'customers'">
     <div class="card">
       <div class="card-header-flex">
         <div>
-          <h3 style="margin: 0;">Admin, Staff &amp; Customer Accounts</h3>
-          <p class="subtitle" style="margin: 4px 0 0 0;">Switch role groups below. Click any row to view order history.</p>
+          <h3 style="margin: 0;">Accounts &amp; Management</h3>
+          <p class="subtitle" style="margin: 4px 0 0 0;">Switch role groups or search below. Click any row to view order history.</p>
         </div>
-        <button type="button" class="btn-secondary" (click)="fetchUsers(true)">Refresh Accounts</button>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <input
+            type="text"
+            [(ngModel)]="accountsSearchQuery"
+            placeholder="Search name, email, or role..."
+            style="padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem; min-width: 220px;" />
+          <button type="button" class="btn-secondary" (click)="fetchUsers(true)">Refresh Accounts</button>
+        </div>
       </div>
 
       <div class="account-role-pills">
@@ -480,7 +591,7 @@
               (click)="openCustomerOrderHistory(user)"
               title="Click to view order history">
               <td><strong>{{ user.name }}</strong></td>
-              <td>{{ user.email }}</td>
+              <td>{{ displayUserEmail(user) }}</td>
               <td>
                 <span
                   class="role-pill"
@@ -491,12 +602,21 @@
               </td>
               <td>{{ user.status }}</td>
               <td (click)="$event.stopPropagation()">
-                <button type="button" class="btn-secondary" (click)="openRoleModal(user)">Change Role</button>
+                <button type="button" class="btn-secondary" (click)="openRoleModal(user)" style="margin-right: 6px;">
+                  Change Role
+                </button>
+                <button
+                  type="button"
+                  class="btn-danger"
+                  *ngIf="isMainAdmin"
+                  (click)="promptDeleteAccount(user)">
+                  Delete Account
+                </button>
               </td>
             </tr>
             <tr *ngIf="filteredAccounts.length === 0">
               <td colspan="5" style="text-align: center; color: #94a3b8; padding: 20px;">
-                No accounts in this group.
+                No matching accounts found.
               </td>
             </tr>
           </tbody>
@@ -607,7 +727,7 @@
             <tr *ngFor="let rec of customerLoyaltyList">
               <td>
                 <strong>{{ rec.customerName }}</strong>
-                <div style="font-size: 0.76rem; color: #64748b;" *ngIf="rec.customerEmail">{{ rec.customerEmail }}</div>
+                <div style="font-size: 0.76rem; color: #64748b;" *ngIf="rec.customerEmail">{{ maskCustomerEmail(rec.customerEmail) }}</div>
               </td>
               <td>
                 <div style="display: flex; align-items: center; gap: 4px;">
@@ -654,7 +774,6 @@
   <!-- TAB 6: Sales Summaries, Revenue Graph & Transaction Reports -->
   <section class="tab-panel" *ngIf="activeTab === 'reports'">
     <div class="reports-grid">
-      <!-- COLUMN 1: Total Paid Revenue + Graph Underneath -->
       <div class="metric-card revenue-and-graph-card">
         <div class="revenue-summary-box">
           <h4>Total Paid Revenue</h4>
@@ -690,7 +809,6 @@
         </div>
       </div>
 
-      <!-- COLUMN 2: Total Orders on Top, Active Queue Underneath -->
       <div class="second-column-stack">
         <div class="metric-card">
           <h4>Total Orders</h4>
@@ -704,7 +822,6 @@
       </div>
     </div>
 
-    <!-- Recent Order Passes Log Separated by Dates -->
     <div class="card">
       <h3>Recent Order Passes Log</h3>
       <p class="subtitle" style="margin-top: -6px; margin-bottom: 14px;">Orders separated by date • Click pass code to view order receipt</p>
@@ -754,6 +871,109 @@
       </div>
     </div>
   </section>
+
+  <!-- TAB 7: Activity Log -->
+  <section class="tab-panel" *ngIf="activeTab === 'activity'">
+    <div class="card">
+      <div class="card-header-flex">
+        <div>
+          <h3 style="margin: 0;">Activity Log</h3>
+          <p class="subtitle" style="margin: 4px 0 0 0;">
+            Separated Admin &amp; Staff actions, new customer accounts/first-time store visitors, and account deletions.
+          </p>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <input
+            type="text"
+            [(ngModel)]="activitySearchQuery"
+            placeholder="Search actor, action, email, or details..."
+            style="padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem; min-width: 230px;" />
+          <button type="button" class="btn-danger" (click)="clearActivityLogs()">Clear Logs</button>
+        </div>
+      </div>
+
+      <div class="account-role-pills">
+        <button
+          type="button"
+          class="role-filter-btn"
+          [class.active]="selectedActivityFilter === 'all'"
+          (click)="selectedActivityFilter = 'all'">
+          All Visible Logs
+        </button>
+        <button
+          type="button"
+          class="role-filter-btn"
+          [class.active]="selectedActivityFilter === 'admin_action'"
+          (click)="selectedActivityFilter = 'admin_action'">
+          Admin Actions
+        </button>
+        <button
+          type="button"
+          class="role-filter-btn"
+          [class.active]="selectedActivityFilter === 'staff_action'"
+          (click)="selectedActivityFilter = 'staff_action'">
+          Staff Actions
+        </button>
+        <button
+          type="button"
+          class="role-filter-btn"
+          [class.active]="selectedActivityFilter === 'new_customer'"
+          (click)="selectedActivityFilter = 'new_customer'">
+          New Customers
+        </button>
+        <button
+          type="button"
+          class="role-filter-btn"
+          [class.active]="selectedActivityFilter === 'security_silent'"
+          (click)="selectedActivityFilter = 'security_silent'">
+          Silent Security
+        </button>
+      </div>
+
+      <div style="margin-bottom: 14px;">
+        <label class="loyalty-checkbox-label">
+          <input type="checkbox" [(ngModel)]="showSilentSecurityLogs" />
+          <span>Show silent security tracking events (failed sign-ins / password resets)</span>
+        </label>
+      </div>
+
+      <div class="table-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Category</th>
+              <th>Actor</th>
+              <th>Action</th>
+              <th>{{ targetColumnLabel }}</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let log of filteredActivityLogs">
+              <td>{{ log.timestamp }}</td>
+              <td>
+                <span
+                  class="status-badge"
+                  [class.warning]="log.category === 'new_customer' || log.category === 'security_silent'">
+                  {{ log.category }}
+                </span>
+              </td>
+              <td><strong>{{ log.actor }}</strong> ({{ log.actorRole }})</td>
+              <td><strong>{{ log.action }}</strong></td>
+              <td><code>{{ log.email || log.targetMasked }}</code></td>
+              <td>{{ log.details }}</td>
+            </tr>
+            <tr *ngIf="filteredActivityLogs.length === 0">
+              <td colspan="6" style="text-align: center; color: #94a3b8; padding: 20px;">
+                No matching activity logs found.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 </div>
 
 <!-- Customer Order Receipt Modal -->
@@ -781,16 +1001,26 @@
 
     <div class="receipt-details-box">
       <div><strong>Customer:</strong> {{ selectedOrderReceipt.customer }}</div>
-      <div *ngIf="selectedOrderReceipt.customerEmail"><strong>Email:</strong> {{ selectedOrderReceipt.customerEmail }}</div>
+      <div *ngIf="selectedOrderReceipt.customerEmail"><strong>Email:</strong> {{ displayOrderEmail(selectedOrderReceipt.customerEmail) }}</div>
       <div><strong>Dining:</strong> {{ selectedOrderReceipt.dining }}</div>
       <div><strong>Payment:</strong> {{ selectedOrderReceipt.paymentMethod | uppercase }} &bull; {{ selectedOrderReceipt.paymentStatus }}</div>
       <div *ngIf="selectedOrderReceipt.paymentReference"><strong>Reference #:</strong> {{ selectedOrderReceipt.paymentReference }}</div>
       <div><strong>Status:</strong> {{ selectedOrderReceipt.orderStatus }}</div>
+      <div
+        *ngIf="selectedOrderReceipt.customerNote"
+        style="margin-top: 8px; padding: 8px 10px; background: #fff8e7; border-left: 3px solid #f59e0b; border-radius: 4px; color: #92400e;">
+        <strong>Customer Note:</strong> {{ selectedOrderReceipt.customerNote }}
+      </div>
     </div>
 
     <div class="receipt-items-box" *ngIf="selectedOrderReceipt.items?.length > 0; else noReceiptItems">
       <div class="receipt-line-item" *ngFor="let line of selectedOrderReceipt.items">
-        <span>{{ line.name }} <strong>&times;{{ line.quantity }}</strong></span>
+        <div>
+          <span>{{ line.name }} <strong>&times;{{ line.quantity }}</strong></span>
+          <small *ngIf="line.note" style="display: block; color: #b45309; font-style: italic;">
+            Note: {{ line.note }}
+          </small>
+        </div>
         <strong>₱{{ line.subtotal }}</strong>
       </div>
     </div>
@@ -814,8 +1044,159 @@
     </div>
 
     <div class="receipt-modal-actions">
+      <button
+        *ngIf="!selectedOrderReceipt.isCancelled && !selectedOrderReceipt.isVoided && !selectedOrderReceipt.orderStatus?.toLowerCase().includes('completed')"
+        type="button"
+        style="background: #1e293b; color: #fff; border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer;"
+        (click)="promptVoidOrder(selectedOrderReceipt)">
+        Void Items / Order
+      </button>
+      <button
+        *ngIf="!selectedOrderReceipt.isCancelled && !selectedOrderReceipt.isVoided && !selectedOrderReceipt.orderStatus?.toLowerCase().includes('completed')"
+        type="button"
+        style="background: #dc2626; color: #fff; border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer;"
+        (click)="promptCancelOrder(selectedOrderReceipt)">
+        Cancel Order
+      </button>
       <button type="button" class="btn-secondary" (click)="closeOrderReceipt()">Close</button>
       <button type="button" class="btn-primary" (click)="printOrderReceipt()">Print Receipt</button>
+    </div>
+  </div>
+</div>
+
+<!-- Cancel Order Confirmation Modal (Admin) -->
+<div class="modal-backdrop" *ngIf="showCancelOrderModal && orderToCancel" (click)="closeCancelOrderModal()">
+  <div class="custom-modal" (click)="$event.stopPropagation()">
+    <button type="button" class="modal-close-x" (click)="closeCancelOrderModal()">x</button>
+    <h3>Cancel Order?</h3>
+    <p>
+      Cancel order <strong>{{ orderToCancel.passCode }}</strong> (Queue <strong>{{ orderToCancel.queueNumber }}</strong>) for
+      <strong>{{ orderToCancel.customer }}</strong>? Item stock will be automatically restored.
+    </p>
+
+    <div style="margin: 14px 0; text-align: left;">
+      <label style="display: block; font-size: 0.85rem; font-weight: 600; color: #475569; margin-bottom: 6px;">
+        Cancellation Reason (Optional)
+      </label>
+      <input
+        type="text"
+        [(ngModel)]="cancelOrderReason"
+        placeholder="e.g., Customer requested cancellation / Wrong order"
+        style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; box-sizing: border-box;" />
+    </div>
+
+    <div style="display: flex; justify-content: center; gap: 10px; margin-top: 20px;">
+      <button type="button" (click)="closeCancelOrderModal()" [disabled]="cancellingOrder" style="background: #475569;">
+        Keep Order
+      </button>
+      <button type="button" (click)="confirmCancelOrder()" [disabled]="cancellingOrder" style="background: #dc2626;">
+        {{ cancellingOrder ? 'Cancelling...' : 'Confirm Cancel Order' }}
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Void Order / Item-Level Void Confirmation Modal (Admin) -->
+<div class="modal-backdrop" *ngIf="showVoidOrderModal && orderToVoid" (click)="closeVoidOrderModal()">
+  <div class="custom-modal" (click)="$event.stopPropagation()" style="max-width: 500px; border-top: 5px solid #1e293b;">
+    <button type="button" class="modal-close-x" (click)="closeVoidOrderModal()">x</button>
+    <h3 style="color: #1e293b;">Void Items or Entire Order</h3>
+    <p>
+      Order <strong>{{ orderToVoid.passCode }}</strong> (Queue <strong>{{ orderToVoid.queueNumber }}</strong>) for
+      <strong>{{ orderToVoid.customer }}</strong>. Reduce quantities or remove individual dishes below, or void the entire order. Stock is automatically restored.
+    </p>
+
+    <!-- Item-level selection box -->
+    <div *ngIf="voidDraftItems.length > 0" style="margin: 12px 0; text-align: left; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; background: #f8fafc; max-height: 220px; overflow-y: auto;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+        <span style="font-size: 0.8rem; font-weight: 700; color: #334155; text-transform: uppercase; letter-spacing: 0.5px;">
+          Order Items (Keep Qty)
+        </span>
+        <button
+          type="button"
+          (click)="markAllItemsForFullVoid()"
+          style="background: #fee2e2; color: #b91c1c; border: none; border-radius: 6px; padding: 4px 8px; font-size: 0.75rem; font-weight: 700; cursor: pointer;">
+          Void Entire Order
+        </button>
+      </div>
+
+      <div
+        *ngFor="let line of voidDraftItems; let i = index"
+        style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 6px;">
+        <div style="flex: 1;">
+          <div style="font-weight: 700; font-size: 0.88rem; color: #0f172a;" [style.text-decoration]="line.remainingQty === 0 ? 'line-through' : 'none'" [style.color]="line.remainingQty === 0 ? '#94a3b8' : '#0f172a'">
+            {{ line.name }}
+          </div>
+          <small style="color: #64748b;">
+            ₱{{ line.price }} each &bull; Orig: {{ line.originalQty }}
+            <span *ngIf="line.remainingQty < line.originalQty" style="color: #dc2626; font-weight: 700;">
+              (Voiding {{ line.originalQty - line.remainingQty }})
+            </span>
+          </small>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 5px;">
+          <button
+            type="button"
+            (click)="adjustVoidItemQty(i, -1)"
+            [disabled]="line.remainingQty <= 0"
+            style="width: 28px; height: 28px; padding: 0; border-radius: 6px; background: #e2e8f0; color: #0f172a; font-weight: 800;">
+            -
+          </button>
+          <strong style="min-width: 20px; text-align: center; font-size: 0.9rem;">{{ line.remainingQty }}</strong>
+          <button
+            type="button"
+            (click)="adjustVoidItemQty(i, 1)"
+            [disabled]="line.remainingQty >= line.originalQty"
+            style="width: 28px; height: 28px; padding: 0; border-radius: 6px; background: #e2e8f0; color: #0f172a; font-weight: 800;">
+            +
+          </button>
+        </div>
+
+        <button
+          *ngIf="line.remainingQty > 0"
+          type="button"
+          (click)="voidEntireItemLine(i)"
+          style="background: #1e293b; color: #ffffff; border: none; border-radius: 6px; padding: 5px 9px; font-size: 0.75rem; font-weight: 700; cursor: pointer;">
+          Void Item
+        </button>
+        <button
+          *ngIf="line.remainingQty === 0"
+          type="button"
+          (click)="restoreVoidItemLine(i)"
+          style="background: #475569; color: #ffffff; border: none; border-radius: 6px; padding: 5px 9px; font-size: 0.75rem; font-weight: 700; cursor: pointer;">
+          Restore
+        </button>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; font-size: 0.85rem; padding-top: 6px; border-top: 1px dashed #cbd5e1; margin-top: 6px;">
+        <span style="color: #dc2626; font-weight: 700;">Voiding Amount: -₱{{ voidedAmountPreview }}</span>
+        <span style="color: #0f172a; font-weight: 800;">New Order Total: ₱{{ remainingOrderTotalPreview }}</span>
+      </div>
+    </div>
+
+    <div style="margin: 12px 0; text-align: left;">
+      <label style="display: block; font-size: 0.85rem; font-weight: 600; color: #475569; margin-bottom: 6px;">
+        Void Reason (Optional)
+      </label>
+      <input
+        type="text"
+        [(ngModel)]="voidOrderReason"
+        placeholder="e.g., Customer removed item / Wrong dish punched"
+        style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; box-sizing: border-box;" />
+    </div>
+
+    <div style="display: flex; justify-content: center; gap: 10px; margin-top: 18px;">
+      <button type="button" (click)="closeVoidOrderModal()" [disabled]="voidingOrder" style="background: #475569;">
+        Keep Order
+      </button>
+      <button
+        type="button"
+        (click)="confirmVoidOrder()"
+        [disabled]="voidingOrder || (voidDraftItems.length > 0 && !hasVoidChanges)"
+        style="background: #1e293b;">
+        {{ voidingOrder ? 'Voiding...' : (isFullVoidSelected ? 'Confirm Void Entire Order' : 'Confirm Void Selected Item(s)') }}
+      </button>
     </div>
   </div>
 </div>
@@ -826,7 +1207,7 @@
     <button type="button" class="modal-close-x" (click)="closeRoleModal()">x</button>
     <h3>Change User Role</h3>
     <p class="role-modal-sub">
-      Select a role for <strong>{{ selectedUserForRole.name }}</strong> ({{ selectedUserForRole.email }}):
+      Select a role for <strong>{{ selectedUserForRole.name }}</strong> ({{ displayUserEmail(selectedUserForRole) }}):
     </p>
 
     <div class="role-options-list">
@@ -853,13 +1234,27 @@
   </div>
 </div>
 
-<!-- Customer Order History Modal (Clickable Pass Codes to View Past Order Receipt) -->
+<!-- Delete Account Confirmation Modal -->
+<div class="modal-backdrop" *ngIf="showDeleteAccountModal && userToDelete" (click)="closeDeleteAccountModal()">
+  <div class="custom-modal" (click)="$event.stopPropagation()">
+    <h3>Delete Account?</h3>
+    <p>
+      Are you sure you want to delete the account '<strong>{{ userToDelete.name || displayUserEmail(userToDelete) }}</strong>'? This action cannot be undone.
+    </p>
+    <div style="display: flex; justify-content: center; gap: 10px; margin-top: 20px;">
+      <button type="button" (click)="closeDeleteAccountModal()" style="background: #475569;">Cancel</button>
+      <button type="button" (click)="confirmDeleteAccount()" style="background: #dc2626;">Delete Account</button>
+    </div>
+  </div>
+</div>
+
+<!-- Customer Order History Modal -->
 <div class="modal-backdrop" *ngIf="selectedCustomerForHistory" (click)="closeCustomerOrderHistory()">
   <div class="custom-modal history-modal" (click)="$event.stopPropagation()">
     <button type="button" class="modal-close-x" (click)="closeCustomerOrderHistory()">x</button>
     <h3>Order History — {{ selectedCustomerForHistory.name }}</h3>
     <p class="history-sub">
-      {{ selectedCustomerForHistory.email }} &bull; Role: <strong>{{ selectedCustomerForHistory.role | uppercase }}</strong> &bull; Click a pass code to view order details
+      {{ displayUserEmail(selectedCustomerForHistory) }} &bull; Role: <strong>{{ selectedCustomerForHistory.role | uppercase }}</strong> &bull; Click a pass code to view order details
     </p>
 
     <p *ngIf="customerOrders.length === 0" style="color: #64748b; margin: 16px 0;">
@@ -893,47 +1288,51 @@
   </div>
 </div>
 
-<!-- 1. Custom Notice Modal -->
-<div class="modal-backdrop" *ngIf="showCustomAlert">
-  <div class="custom-modal">
-    <h3>Mr. Hungry Kitchen Notice</h3>
+<!-- Custom Notice Modal -->
+<div class="modal-backdrop" *ngIf="showCustomAlert" (click)="closeCustomAlert()">
+  <div class="custom-modal" (click)="$event.stopPropagation()">
+    <h3>Mr. Hungry Kitchen</h3>
     <p>{{ customAlertMessage }}</p>
-    <button type="button" (click)="closeCustomAlert()">OK</button>
+    <div style="display: flex; justify-content: center; margin-top: 18px;">
+      <button type="button" class="btn-primary" (click)="closeCustomAlert()">OK</button>
+    </div>
   </div>
 </div>
 
-<!-- 2. Delete Menu Item Confirmation Modal -->
-<div class="modal-backdrop" *ngIf="showDeleteConfirmModal">
-  <div class="custom-modal">
-    <h3>Mr. Hungry Kitchen Notice</h3>
-    <p>Are you sure you want to delete this item from the catalog?</p>
+<!-- Delete Menu Item Confirmation Modal -->
+<div class="modal-backdrop" *ngIf="showDeleteConfirmModal" (click)="closeDeleteConfirm()">
+  <div class="custom-modal" (click)="$event.stopPropagation()">
+    <h3>Delete Menu Item?</h3>
+    <p>Are you sure you want to remove this item from the menu catalog?</p>
     <div style="display: flex; justify-content: center; gap: 10px; margin-top: 20px;">
-      <button type="button" (click)="confirmDelete()" style="background: #dc2626;">Yes, Delete</button>
       <button type="button" (click)="closeDeleteConfirm()" style="background: #475569;">Cancel</button>
+      <button type="button" (click)="confirmDelete()" style="background: #dc2626;">Delete</button>
     </div>
   </div>
 </div>
 
-<!-- 3. Delete Loyalty Reward Confirmation Modal -->
-<div class="modal-backdrop" *ngIf="showDeleteRewardModal">
-  <div class="custom-modal">
-    <h3>Mr. Hungry Kitchen Notice</h3>
-    <p>Delete this reward?</p>
+<!-- Delete Loyalty Reward Confirmation Modal -->
+<div class="modal-backdrop" *ngIf="showDeleteRewardModal" (click)="closeDeleteRewardModal()">
+  <div class="custom-modal" (click)="$event.stopPropagation()">
+    <h3>Delete Loyalty Reward?</h3>
+    <p>Are you sure you want to remove this loyalty reward?</p>
     <div style="display: flex; justify-content: center; gap: 10px; margin-top: 20px;">
-      <button type="button" (click)="confirmDeleteReward()" style="background: #dc2626;">Yes, Delete</button>
       <button type="button" (click)="closeDeleteRewardModal()" style="background: #475569;">Cancel</button>
+      <button type="button" (click)="confirmDeleteReward()" style="background: #dc2626;">Delete</button>
     </div>
   </div>
 </div>
 
-<!-- 4. Delete Customer Loyalty Record Confirmation Modal -->
-<div class="modal-backdrop" *ngIf="showDeleteCustomerLoyaltyModal">
-  <div class="custom-modal">
-    <h3>Mr. Hungry Kitchen Notice</h3>
-    <p>Delete loyalty stamps &amp; points for <strong>{{ loyaltyRecordToDelete?.customerName }}</strong>?</p>
+<!-- Delete Customer Loyalty Record Confirmation Modal -->
+<div class="modal-backdrop" *ngIf="showDeleteCustomerLoyaltyModal && loyaltyRecordToDelete" (click)="closeDeleteCustomerLoyaltyModal()">
+  <div class="custom-modal" (click)="$event.stopPropagation()">
+    <h3>Delete Loyalty Record?</h3>
+    <p>
+      Remove loyalty points and stamps for <strong>{{ loyaltyRecordToDelete.customerName }}</strong>?
+    </p>
     <div style="display: flex; justify-content: center; gap: 10px; margin-top: 20px;">
-      <button type="button" (click)="confirmDeleteCustomerLoyalty()" style="background: #dc2626;">Yes, Delete</button>
       <button type="button" (click)="closeDeleteCustomerLoyaltyModal()" style="background: #475569;">Cancel</button>
+      <button type="button" (click)="confirmDeleteCustomerLoyalty()" style="background: #dc2626;">Delete</button>
     </div>
   </div>
 </div>

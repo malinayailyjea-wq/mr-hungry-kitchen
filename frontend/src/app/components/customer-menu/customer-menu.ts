@@ -11,9 +11,9 @@ export type OrderWorkflowStatus = 'Awaiting Counter Payment' | 'Paid • Cooking
 export type LoyaltyRewardOption = 'FREE_DRINK' | 'FREE_FRIES' | 'DISCOUNT_15';
 
 export interface LoyaltyState {
-  stamps: number; // 0 to 10 (1 stamp per distinct calendar date)
-  goal: number; // 10
-  lastStampDateKey: string | null; // YYYY-MM-DD
+  stamps: number;
+  goal: number;
+  lastStampDateKey: string | null;
   rewardUnlocked: boolean;
   selectedReward: LoyaltyRewardOption;
   stampedDates: string[];
@@ -28,6 +28,7 @@ export interface GeneratedQrPass {
   createdAt: string;
   diningOption: DiningOptionType;
   items: any[];
+  customerNote?: string;
   subtotal: number;
   discountAmount: number;
   loyaltyRewardApplied: LoyaltyRewardOption | null;
@@ -48,6 +49,7 @@ export interface GeneratedQrPass {
 })
 export class CustomerMenu implements OnInit, OnDestroy {
   categories: string[] = [
+    'all',
     'rice meals',
     'pasta',
     'fries & sides',
@@ -56,13 +58,13 @@ export class CustomerMenu implements OnInit, OnDestroy {
     'desserts'
   ];
 
-  selectedCategory: string = 'burgers & sandwiches';
+  selectedCategory: string = 'all';
+  searchQuery: string = '';
 
   menuItems: any[] = [];
   cart: any[] = [];
   loading: boolean = true;
 
-  // Stock notice when a user tries to add or exceed an out-of-stock item
   stockNoticeMessage: string = '';
 
   isLoggedIn: boolean = false;
@@ -71,7 +73,6 @@ export class CustomerMenu implements OnInit, OnDestroy {
   isStaffUser: boolean = false;
   showLoginModal: boolean = false;
 
-  // Loyalty Stamp Card state (10 separate orders on 10 separate dates)
   loyalty: LoyaltyState = {
     stamps: 0,
     goal: 10,
@@ -83,22 +84,19 @@ export class CustomerMenu implements OnInit, OnDestroy {
   applyRewardToOrder: boolean = false;
   loyaltyNotice: string = '';
 
-  // Add-to-Order Quantity Pop-Up State
   showAddModal: boolean = false;
   selectedProduct: any = null;
   modalQuantity: number = 1;
+  modalNote: string = '';
 
-  // Mobile Cart Modal State
   showMobileCartModal: boolean = false;
 
-  // Payment & QR Pass Modal State
   showPaymentModal: boolean = false;
   selectedDiningOption: DiningOptionType | null = null;
   selectedPaymentMethod: PaymentMethodType | null = null;
   processingPayment: boolean = false;
   paymentError: string = '';
 
-  // Pop-up Alert for Missing Dining / Payment Selection
   showSelectionAlertModal: boolean = false;
   selectionAlertMessage: string = '';
 
@@ -106,11 +104,10 @@ export class CustomerMenu implements OnInit, OnDestroy {
   generatedPass: GeneratedQrPass | null = null;
   copiedPassCode: boolean = false;
 
-  // Logout Confirmation Modal State
   showLogoutConfirmModal: boolean = false;
 
   loadingMessages: string[] = [
-    'Connecting to MySQL database...',
+    'Connecting to D1 database...',
     'Fetching fresh menu items...',
     'Loading delicious options for you...',
     'Almost ready to serve your delicious meal...'
@@ -143,7 +140,6 @@ export class CustomerMenu implements OnInit, OnDestroy {
         const normalizedRole = String(this.currentUser?.role || '').toLowerCase().trim();
         this.isAdminUser = normalizedRole === 'admin';
         this.isStaffUser = normalizedRole === 'staff';
-        console.log('Logged in as:', this.currentUser?.name, 'Role:', this.currentUser?.role);
       } catch {
         this.currentUser = null;
         this.isLoggedIn = false;
@@ -165,8 +161,6 @@ export class CustomerMenu implements OnInit, OnDestroy {
       clearInterval(this.slideInterval);
     }
   }
-
-  // --- Stock Helpers ---
 
   getAvailableStock(item: any): number | null {
     if (!item) return null;
@@ -374,13 +368,71 @@ export class CustomerMenu implements OnInit, OnDestroy {
       this.loyalty = defaultState;
     }
 
+    // Sync points from D1 so customer balance matches across devices
+    this.apiService.getLoyaltyPoints().subscribe({
+      next: (rows: any) => {
+        const list = Array.isArray(rows) ? rows : [];
+        const myId = this.currentUser?.id !== undefined && this.currentUser?.id !== null ? Number(this.currentUser.id) : null;
+        const myEmail = String(this.currentUser?.email || '').toLowerCase().trim();
+
+        const matched = list.find(
+          (r: any) =>
+            (myId !== null && Number(r.customerId) === myId) ||
+            (myEmail && String(r.customerEmail || '').toLowerCase().trim() === myEmail)
+        );
+
+        if (matched) {
+          const pts = Math.max(0, Number(matched.points) || 0);
+          const derivedStamps = Math.min(10, Math.floor(pts / 10));
+          if (derivedStamps > this.loyalty.stamps) {
+            this.loyalty.stamps = derivedStamps;
+            if (this.loyalty.stamps >= this.loyalty.goal) {
+              this.loyalty.rewardUnlocked = true;
+            }
+          }
+          this.saveLoyaltyState(false);
+        }
+
+        this.applyRewardToOrder = this.loyalty.rewardUnlocked;
+        this.refreshLoyaltyNotice();
+        this.cdr.detectChanges();
+      },
+      error: () => {
+        this.applyRewardToOrder = this.loyalty.rewardUnlocked;
+        this.refreshLoyaltyNotice();
+      }
+    });
+
     this.applyRewardToOrder = this.loyalty.rewardUnlocked;
     this.refreshLoyaltyNotice();
   }
 
-  private saveLoyaltyState(): void {
+  private saveLoyaltyState(syncToD1: boolean = true): void {
     if (!this.isLoggedIn) return;
-    localStorage.setItem(this.getLoyaltyStorageKey(), JSON.stringify(this.loyalty));
+    const pointsTotal = this.loyalty.stamps * 10;
+
+    localStorage.setItem(
+      this.getLoyaltyStorageKey(),
+      JSON.stringify({
+        ...this.loyalty,
+        customerId: this.currentUser?.id ?? null,
+        customerEmail: this.currentUser?.email ?? '',
+        points: pointsTotal
+      })
+    );
+
+    if (syncToD1 && this.currentUser?.id && this.currentUser?.email) {
+      const numericId = Number(this.currentUser.id);
+      if (!Number.isNaN(numericId)) {
+        this.apiService
+          .saveLoyaltyPoints({
+            customerId: numericId,
+            customerEmail: String(this.currentUser.email).toLowerCase().trim(),
+            points: pointsTotal
+          })
+          .subscribe({ error: () => {} });
+      }
+    }
   }
 
   private refreshLoyaltyNotice(): void {
@@ -470,7 +522,7 @@ export class CustomerMenu implements OnInit, OnDestroy {
       }
     }
 
-    this.saveLoyaltyState();
+    this.saveLoyaltyState(true);
     this.refreshLoyaltyNotice();
     return appliedReward;
   }
@@ -511,7 +563,7 @@ export class CustomerMenu implements OnInit, OnDestroy {
         this.cdr.detectChanges();
       },
       error: (err: any) => {
-        console.error('Failed to connect to MySQL backend database:', err);
+        console.error('Failed to connect to D1 backend database:', err);
         this.menuItems = [];
         this.cdr.detectChanges();
       }
@@ -529,12 +581,28 @@ export class CustomerMenu implements OnInit, OnDestroy {
     this.clearStockNotice();
   }
 
+  clearSearch(): void {
+    this.searchQuery = '';
+  }
+
   get filteredItems() {
-    return this.menuItems.filter(
-      (item: any) =>
-        item.category &&
-        item.category.toLowerCase().trim() === this.selectedCategory.toLowerCase().trim()
-    );
+    const query = this.searchQuery.trim().toLowerCase();
+    const isAll = this.selectedCategory.toLowerCase().trim() === 'all';
+
+    return this.menuItems.filter((item: any) => {
+      const matchesCategory =
+        isAll ||
+        (item.category &&
+          item.category.toLowerCase().trim() === this.selectedCategory.toLowerCase().trim());
+
+      if (!matchesCategory) return false;
+      if (!query) return true;
+
+      const nameMatch = String(item.name || '').toLowerCase().includes(query);
+      const descMatch = String(item.description || '').toLowerCase().includes(query);
+      const catMatch = String(item.category || '').toLowerCase().includes(query);
+      return nameMatch || descMatch || catMatch;
+    });
   }
 
   getTotalItemCount(): number {
@@ -565,6 +633,7 @@ export class CustomerMenu implements OnInit, OnDestroy {
     const maxStock = this.getAvailableStock(latestProduct);
     const desiredQty = existingItem ? Number(existingItem.quantity) : 1;
     this.modalQuantity = maxStock !== null ? Math.min(desiredQty, Math.max(1, maxStock)) : desiredQty;
+    this.modalNote = existingItem?.note || '';
     this.showAddModal = true;
   }
 
@@ -572,6 +641,7 @@ export class CustomerMenu implements OnInit, OnDestroy {
     this.showAddModal = false;
     this.selectedProduct = null;
     this.modalQuantity = 1;
+    this.modalNote = '';
   }
 
   incrementModalQty(): void {
@@ -599,7 +669,6 @@ export class CustomerMenu implements OnInit, OnDestroy {
       this.modalQuantity = 1;
       return;
     }
-
     const maxStock = this.getAvailableStock(this.selectedProduct);
     if (maxStock !== null && parsed > maxStock) {
       this.modalQuantity = Math.max(1, maxStock);
@@ -627,12 +696,14 @@ export class CustomerMenu implements OnInit, OnDestroy {
       this.setStockNotice(`Quantity adjusted to ${maxStock}, the maximum available stock.`);
     }
 
+    const trimmedNote = String(this.modalNote || '').trim();
     const existingItem = this.cart.find((cartItem: any) => cartItem.id === latestProduct.id);
 
     if (existingItem) {
       existingItem.quantity = qty;
+      existingItem.note = trimmedNote;
     } else {
-      this.cart.push({ ...latestProduct, quantity: qty });
+      this.cart.push({ ...latestProduct, quantity: qty, note: trimmedNote });
     }
 
     this.closeAddModal();
@@ -670,14 +741,14 @@ export class CustomerMenu implements OnInit, OnDestroy {
 
     if (existingItem) {
       if (maxStock !== null && Number(existingItem.quantity) >= maxStock) {
-        this.setStockNotice(`No more stock available for ${latestItem?.name || 'this item'} (${maxStock} max).`);
+        this.setStockNotice(`No more stock available for ${latestItem?.name || 'This item'} (${maxStock} max).`);
         return;
       }
       this.clearStockNotice();
       existingItem.quantity = Number(existingItem.quantity || 0) + 1;
     } else {
       this.clearStockNotice();
-      this.cart.push({ ...latestItem, quantity: 1 });
+      this.cart.push({ ...latestItem, quantity: 1, note: '' });
     }
   }
 
@@ -857,8 +928,15 @@ export class CustomerMenu implements OnInit, OnDestroy {
       category: item.category,
       price: Number(item.price),
       quantity: Number(item.quantity),
-      subtotal: Number(item.price) * Number(item.quantity)
+      subtotal: Number(item.price) * Number(item.quantity),
+      note: String(item.note || '').trim()
     }));
+
+    const combinedCustomerNote = itemsSnapshot
+      .filter((i: any) => i.note)
+      .map((i: any) => `${i.name}: ${i.note}`)
+      .join(' | ');
+
     const subtotal = this.getCartSubtotal();
     const discountAmount = this.getLoyaltyDiscountAmount();
     const total = Math.max(0, subtotal - discountAmount);
@@ -871,7 +949,6 @@ export class CustomerMenu implements OnInit, OnDestroy {
       : null;
     const createdAt = new Date().toLocaleString();
 
-    // Online payments start as UNPAID until Xendit confirms payment
     const paymentStatus: 'UNPAID' | 'PAID' = 'UNPAID';
     const orderStatus: OrderWorkflowStatus = 'Awaiting Counter Payment';
     const estimatedPickupMinutes = 0;
@@ -892,6 +969,7 @@ export class CustomerMenu implements OnInit, OnDestroy {
       createdAt,
       diningOption,
       items: itemsSnapshot,
+      customerNote: combinedCustomerNote,
       subtotal,
       discountAmount,
       loyaltyRewardApplied,
@@ -917,13 +995,12 @@ export class CustomerMenu implements OnInit, OnDestroy {
     this.apiService
       .createOrder({
         ...passRecord,
+        customer_note: combinedCustomerNote,
         loyaltyStamps: this.loyalty.stamps,
         loyaltyLastStampDate: this.loyalty.lastStampDateKey
       })
       .subscribe({
-        next: (res: any) => {
-          console.log('Order saved to MySQL:', res);
-
+        next: () => {
           if (!isOnline) {
             finalizeCashPassModal();
             return;
@@ -968,7 +1045,7 @@ export class CustomerMenu implements OnInit, OnDestroy {
             });
         },
         error: (err: any) => {
-          console.error('Failed to save order to MySQL:', err);
+          console.error('Failed to save order to D1:', err);
           this.processingPayment = false;
           this.paymentError = 'Failed to save order before starting payment.';
           this.cdr.detectChanges();
